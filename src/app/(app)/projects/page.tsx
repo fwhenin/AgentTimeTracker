@@ -2,6 +2,7 @@ import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { createProjectAction, createTagAction, deleteTagAction, rematchAllAction } from "@/app/actions";
 import { ProjectChip } from "@/components/charts";
+import { Modal } from "@/components/menus";
 import { SwatchPicker, TagPicker } from "@/components/pickers";
 import { sql } from "@/lib/db";
 import { currentMonth } from "@/lib/filters";
@@ -38,18 +39,77 @@ export default async function Projects() {
             A project gathers sessions from one or more repositories or folders, on any machine. Tags like “STACK” group projects for reports.
           </p>
         </div>
-        <form action={rematchAllAction}>
-          <button className="btn" type="submit" title="Run every rule again over sessions that were not assigned by hand">
-            Re-run matching
-          </button>
-        </form>
+        <div className="head-actions">
+          <form action={rematchAllAction}>
+            <button className="btn" type="submit" title="Run every rule again over sessions that were not assigned by hand">
+              Re-run matching
+            </button>
+          </form>
+          <Modal label="Tags" title="Tags">
+            {tags.length > 0 ? (
+              <ul className="tasks">
+                {tags.map((t) => (
+                  <li key={t.id}>
+                    <span className="chip" style={{ ["--swatch" as string]: `var(--sw-${t.color})` }}>
+                      <span className="sw" />
+                      {t.name}
+                    </span>
+                    <form action={deleteTagAction}>
+                      <input type="hidden" name="tagId" value={t.id} />
+                      <button className="btn ghost sm danger" type="submit">
+                        Remove
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted small" style={{ margin: 0 }}>
+                No tags yet. Tags like “STACK” group projects for reports.
+              </p>
+            )}
+            <form action={createTagAction} className="stack" style={{ gap: 10, borderTop: "1px solid var(--rule)", paddingTop: 14 }}>
+              <label className="field">
+                <span>New tag</span>
+                <input type="text" name="name" required placeholder="e.g. STACK" />
+              </label>
+              <SwatchPicker value="ochre" />
+              <div>
+                <button className="btn" type="submit">
+                  Add tag
+                </button>
+              </div>
+            </form>
+          </Modal>
+          <Modal label="New project" title="New project" primary closeOnSubmit>
+            <form action={createProjectAction} className="stack">
+              <label className="field">
+                <span>Name</span>
+                <input type="text" name="name" required placeholder="e.g. STACK mobile app" />
+              </label>
+              <div className="field">
+                <span className="label">Colour</span>
+                <SwatchPicker />
+              </div>
+              <div className="field">
+                <span className="label">Tags</span>
+                <TagPicker tags={tags} />
+              </div>
+              <div>
+                <button className="btn primary" type="submit">
+                  Create project
+                </button>
+              </div>
+            </form>
+          </Modal>
+        </div>
       </div>
 
       <div className="card">
         {projects.length === 0 ? (
           <div className="empty">
             <h3>No projects yet</h3>
-            Create one below, or start from a session on the <Link href="/unassigned">Unassigned</Link> page.
+            Use New project, or start from a session on the <Link href="/unassigned">Unassigned</Link> page.
           </div>
         ) : (
           <div className="table-wrap">
@@ -101,69 +161,6 @@ export default async function Projects() {
         )}
       </div>
 
-      <div className="grid-2 section">
-        <section className="card">
-          <div className="card-head">
-            <h2>New project</h2>
-          </div>
-          <form action={createProjectAction} className="card-pad stack">
-            <label className="field">
-              <span>Name</span>
-              <input type="text" name="name" required placeholder="e.g. STACK mobile app" />
-            </label>
-            <div className="field">
-              <span className="label">Colour</span>
-              <SwatchPicker />
-            </div>
-            <div className="field">
-              <span className="label">Tags</span>
-              <TagPicker tags={tags} />
-            </div>
-            <div>
-              <button className="btn primary" type="submit">
-                Create project
-              </button>
-            </div>
-          </form>
-        </section>
-        <section className="card">
-          <div className="card-head">
-            <h2>Tags</h2>
-          </div>
-          <div className="card-pad stack">
-            {tags.length > 0 && (
-              <ul className="tasks">
-                {tags.map((t) => (
-                  <li key={t.id}>
-                    <span className="chip" style={{ ["--swatch" as string]: `var(--sw-${t.color})` }}>
-                      <span className="sw" />
-                      {t.name}
-                    </span>
-                    <form action={deleteTagAction}>
-                      <input type="hidden" name="tagId" value={t.id} />
-                      <button className="btn ghost sm danger" type="submit">
-                        Remove
-                      </button>
-                    </form>
-                  </li>
-                ))}
-              </ul>
-            )}
-            <form action={createTagAction} className="stack" style={{ gap: 10 }}>
-              <label className="field">
-                <span>New tag</span>
-                <input type="text" name="name" required placeholder="e.g. STACK" />
-              </label>
-              <SwatchPicker value="ochre" />
-              <div>
-                <button className="btn" type="submit">
-                  Add tag
-                </button>
-              </div>
-            </form>
-          </div>
-        </section>
-      </div>
     </>
   );
 }

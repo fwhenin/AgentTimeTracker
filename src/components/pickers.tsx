@@ -18,7 +18,7 @@ export function SwatchPicker({ name = "color", value = "sage" }: { name?: string
 }
 
 export function TagPicker({ tags, selected = [], name = "tags" }: { tags: TagLite[]; selected?: string[]; name?: string }) {
-  if (!tags.length) return <span className="hint">No tags yet. Create one below the project list.</span>;
+  if (!tags.length) return <span className="hint">No tags yet. Create them with the Tags button on the Projects page.</span>;
   return (
     <div className="pick">
       {tags.map((t) => (

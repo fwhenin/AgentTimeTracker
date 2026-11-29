@@ -1287,3 +1287,165 @@ details.disclose[open] summary::before {
     box-shadow: none;
   }
 }
+
+/* ---------- session page: main column + details side column ---------- */
+.session-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 18px;
+  align-items: start;
+}
+.session-main {
+  grid-column: 1;
+  grid-row: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.session-side {
+  grid-column: 2;
+  grid-row: 1;
+  position: sticky;
+  top: 18px;
+  min-width: 0;
+}
+.side-panel > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.side-panel > summary::-webkit-details-marker {
+  display: none;
+}
+.side-panel > summary::after {
+  content: "›";
+  color: var(--ink-3);
+  font-size: 18px;
+  transition: transform 0.15s;
+}
+.side-panel[open] > summary::after {
+  transform: rotate(90deg);
+}
+.side-panel:not([open]) > summary {
+  border-bottom: 0;
+}
+.side-panel .kv {
+  grid-template-columns: 92px minmax(0, 1fr);
+}
+.side-panel .kv dd {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 960px) {
+  .session-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .session-side {
+    grid-column: 1;
+    grid-row: 1;
+    position: static;
+  }
+  .session-main {
+    grid-row: 2;
+  }
+}
+
+/* ---------- dropdown action menu ---------- */
+.menu {
+  position: relative;
+}
+.menu > summary {
+  list-style: none;
+}
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+.menu-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  width: 280px;
+  max-width: calc(100vw - 32px);
+  background: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow), 0 12px 32px -12px rgba(0, 0, 0, 0.25);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+}
+.menu-item {
+  appearance: none;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  font: inherit;
+  font-size: 14px;
+  color: var(--ink);
+  cursor: pointer;
+}
+.menu-item:hover,
+.menu-item:focus-visible {
+  background: var(--surface-2);
+}
+.menu-form {
+  border-top: 1px solid var(--rule);
+  margin-top: 6px;
+  padding: 10px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.menu-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.menu-form .btn {
+  align-self: flex-start;
+}
+
+/* ---------- modal ---------- */
+.modal {
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100dvh - 48px);
+  padding: 0;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: 0 24px 64px -20px rgba(0, 0, 0, 0.45);
+}
+.modal::backdrop {
+  background: color-mix(in srgb, var(--ink) 35%, transparent);
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--rule);
+}
+.modal-head h2 {
+  margin: 0;
+}
+.modal-body {
+  padding: 18px 20px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.head-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tasks li > .chip {
+  justify-self: start;
+  align-self: center;
+}
