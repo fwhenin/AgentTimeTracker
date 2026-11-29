@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { HELP, HELP_PAGES, helpPageFor } from "@/lib/help";
 import { matchRule, normalizePath, normalizeRemote, type Rule } from "@/lib/match";
 
 describe("normalizeRemote", () => {
@@ -32,5 +33,21 @@ describe("matchRule", () => {
   });
   it("does not match sibling folders", () => {
     expect(matchRule(rules, { machineId: "m1", cwd: "/home/fred/notes-old", gitRemoteNorm: null })).toBeNull();
+  });
+});
+
+
+describe("page intros", () => {
+  it("maps every app route to its intro", () => {
+    expect(helpPageFor("/")).toBe("dashboard");
+    expect(helpPageFor("/sessions")).toBe("sessions");
+    expect(helpPageFor("/sessions/3f2a")).toBe("session");
+    expect(helpPageFor("/projects/")).toBe("projects");
+    expect(helpPageFor("/projects/abc")).toBe("project");
+    expect(helpPageFor("/unassigned")).toBe("unassigned");
+    expect(helpPageFor("/reports")).toBe("reports");
+    expect(helpPageFor("/settings")).toBe("settings");
+    expect(helpPageFor("/login")).toBeNull();
+    for (const p of HELP_PAGES) expect(HELP[p].points.length).toBeGreaterThan(0);
   });
 });

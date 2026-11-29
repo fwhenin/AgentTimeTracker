@@ -88,7 +88,13 @@ The installer:
 - saves the hook and key to `~/.agent-time-tracker/`
 - adds entries to your user-level `~/.claude/settings.json`, keeping the rest of the file and writing a backup first.
 
-The hooks use the exec form (`command` + `args`), so no shell is involved, and the same entry works on all three operating systems. Tool events run with `async: true`, so they never slow Claude Code down. Session start and end, prompts and `Stop` run synchronously, because Claude Code drops async hooks that are still running when it exits, which would lose `SessionEnd` on `/exit`. Each of those makes one short request, typically under 100 ms, and queues the event if the server doesn't answer within 2.5 seconds. Run the installer again to update. Use `--uninstall` to remove the hooks, and add `--purge` to delete the saved key too.
+The hooks use the exec form (`command` + `args`), so no shell is involved, and the same entry works on all three operating systems. Tool events run with `async: true`, so they never slow Claude Code down. Session start and end, prompts and `Stop` run synchronously, because Claude Code drops async hooks that are still running when it exits, which would lose `SessionEnd` on `/exit`. Each of those makes one short request, typically under 100 ms, and queues the event if the server doesn't answer within 2.5 seconds. Use `--uninstall` to remove the hooks, and add `--purge` to delete the saved key too.
+
+To update the hook later, run the installer with `--update` instead of `--key` (Settings shows the command too). It keeps the key already saved on that computer, and stops with a message if there is no saved key or the key was revoked:
+
+```bash
+curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --update
+```
 
 What the hook sends:
 

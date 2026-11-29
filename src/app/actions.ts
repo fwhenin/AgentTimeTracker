@@ -10,6 +10,7 @@ import { createKey } from "@/lib/keys";
 import { ensureMigrated } from "@/lib/migrate";
 import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
+import { HELP_PAGES } from "@/lib/help";
 
 /** Signed-in user's id. Every write below is limited to rows that user owns. */
 async function guard() {
@@ -301,4 +302,19 @@ export async function deletePresetAction(fd: FormData) {
   const uid = await guard();
   await sql`delete from report_presets where id = ${str(fd, "presetId")} and user_id = ${uid}`;
   revalidatePath("/reports");
+}
+
+// ---------- page intros ----------
+
+export async function dismissIntroAction(page: string) {
+  const uid = await guard();
+  if (!(HELP_PAGES as string[]).includes(page)) return;
+  const { introsSeen } = await getSettings(uid);
+  if (!introsSeen.includes(page)) await saveSettings(uid, { introsSeen: [...introsSeen, page] });
+}
+
+export async function resetIntrosAction() {
+  const uid = await guard();
+  await saveSettings(uid, { introsSeen: [] });
+  revalidatePath("/", "layout");
 }

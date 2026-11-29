@@ -14,6 +14,8 @@ export type AppSettings = {
   staleAfterMinutes: number;
   /** Who the developer-equivalent estimate is for. */
   estimateGuidance: string;
+  /** Pages whose intro panel the user has dismissed. */
+  introsSeen: string[];
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -25,6 +27,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   uploadTranscripts: true,
   staleAfterMinutes: 60,
   estimateGuidance: "",
+  introsSeen: [],
 };
 
 export async function getSettings(userId: string | null): Promise<AppSettings> {

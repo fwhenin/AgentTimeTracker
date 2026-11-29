@@ -2,6 +2,7 @@
 // Agent Time Tracker installer for Claude Code hooks (Windows, macOS, Linux).
 //
 //   node install.mjs --key att_xxx [--server https://att.example.com] [--claude-dir ~/.claude]
+//   node install.mjs --update        (refresh the hook, keep the key already saved here)
 //   node install.mjs --uninstall
 //
 // What it does:
@@ -137,17 +138,39 @@ async function main() {
   const [major] = process.versions.node.split(".").map(Number);
   if (major < 18) fail(`Node 18 or newer is required (found ${process.versions.node}).`);
 
-  let server = String(args.server || process.env.ATT_SERVER || DEFAULT_SERVER).replace(/\/$/, "");
+  const cfgFile = path.join(DIR, "config.json");
+  // --update: reuse what an earlier install saved, unless --key/--server say otherwise
+  let saved = {};
+  if (args.update && !args.key) {
+    try {
+      saved = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
+    } catch {
+      saved = {};
+    }
+    if (!saved.key)
+      fail(
+        `No saved key on this computer (looked for ${cfgFile}).\n` +
+          "    Create a key under Settings → Computers in the tracker and run the install command it shows.",
+      );
+  }
+
+  let server = String(args.server || saved.server || process.env.ATT_SERVER || DEFAULT_SERVER).replace(/\/$/, "");
   if (server.includes("__ATT_SERVER")) fail("Pass --server https://your-tracker-url");
-  const key = String(args.key || process.env.ATT_KEY || "");
+  const key = String(args.key || saved.key || process.env.ATT_KEY || "");
   if (!/^att_[A-Za-z0-9_-]+$/.test(key)) fail("Pass the key from Settings with --key att_...");
 
   console.log(`\n  Agent Time Tracker → ${server}\n`);
+  if (saved.key) ok(`Using the key saved in ${cfgFile}`);
 
   const ping = await fetch(`${server}/api/ingest/ping`, { headers: { authorization: `Bearer ${key}` } }).catch((e) =>
     fail(`Could not reach ${server}: ${e.message}`),
   );
-  if (ping.status === 401) fail("The server rejected this key. Create a new one in Settings.");
+  if (ping.status === 401)
+    fail(
+      saved.key
+        ? "The saved key was rejected (it may have been revoked). Create a new key in Settings and run the install command it shows."
+        : "The server rejected this key. Create a new one in Settings.",
+    );
   if (!ping.ok) fail(`Server answered ${ping.status}.`);
   const info = await ping.json();
   ok(`Key accepted for machine "${info.machine}"`);
@@ -164,13 +187,14 @@ async function main() {
     if (self !== dest) fs.copyFileSync(self, dest);
   } catch {}
 
-  const claudePath = args["claude-path"] ? String(args["claude-path"]) : findClaude();
-  const cfgFile = path.join(DIR, "config.json");
-  fs.writeFileSync(cfgFile, JSON.stringify({ server, key, claudePath, installedAt: new Date().toISOString() }, null, 2), { mode: 0o600 });
+  const claudePath = args["claude-path"] ? String(args["claude-path"]) : findClaude() || saved.claudePath || null;
+  const now = new Date().toISOString();
+  const cfg = { ...saved, server, key, claudePath, installedAt: saved.installedAt || now, ...(saved.key ? { updatedAt: now } : {}) };
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   try {
     fs.chmodSync(cfgFile, 0o600);
   } catch {}
-  ok(`Saved key to ${cfgFile}`);
+  ok(saved.key ? `Kept the saved key in ${cfgFile}` : `Saved key to ${cfgFile}`);
   if (!claudePath) console.log("  ! Could not find the claude command. Local estimates need it; pass --claude-path if you use them.");
 
   const settings = stripOurs(readSettings(file));
@@ -190,7 +214,11 @@ async function main() {
   writeSettings(file, settings);
   ok(`Added hooks for ${EVENTS.length} events to ${file}`);
 
-  console.log("\n  Done. New Claude Code sessions on this machine will show up in the tracker.\n");
+  console.log(
+    saved.key
+      ? "\n  Updated. Restart any open Claude Code sessions to pick up the change.\n"
+      : "\n  Done. New Claude Code sessions on this machine will show up in the tracker.\n",
+  );
 }
 
 main().catch((e) => fail(e.stack || String(e)));

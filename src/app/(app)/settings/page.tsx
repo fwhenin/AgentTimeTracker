@@ -1,12 +1,13 @@
 import { requireUid } from "@/lib/auth";
 import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
-import { NewMachineForm, RotateKeyForm } from "@/components/key-forms";
+import { NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
 import { sql } from "@/lib/db";
 import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import type { SP } from "@/lib/filters";
 import { relTime } from "@/lib/format";
 import { appUrl, getSettings, serverKeyConfigured } from "@/lib/settings";
+import { HelpButton, ResetIntrosButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Settings" };
@@ -31,7 +32,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Settings</div>
+          <div className="eyebrow">Settings <HelpButton /></div>
           <h1>Machines, estimates and time</h1>
         </div>
         {sp.saved && <span className="toast">Settings saved.</span>}
@@ -110,6 +111,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
           )}
           <NewMachineForm server={server} />
+          <details className="disclose">
+            <summary className="small">Update the hook on a computer</summary>
+            <div style={{ marginTop: 10 }}>
+              <UpdateSnippet server={server} />
+            </div>
+          </details>
           <details className="disclose">
             <summary className="small">Uninstall from a computer</summary>
             <div style={{ marginTop: 10 }}>
@@ -209,6 +216,16 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </button>
         </div>
       </form>
+
+      <section className="card section">
+        <div className="card-head">
+          <h2>Help</h2>
+          <span className="sub">Each page has a short intro the first time you open it. The ? next to a page title shows it again.</span>
+        </div>
+        <div className="card-pad">
+          <ResetIntrosButton />
+        </div>
+      </section>
     </>
   );
 }

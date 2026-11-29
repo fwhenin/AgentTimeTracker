@@ -11,11 +11,18 @@ export function installCommands(server: string, key: string) {
   };
 }
 
-export function InstallSnippet({ server, keyValue }: { server: string; keyValue: string }) {
+/** Hook update for a computer that already has a key: keeps config.json, refreshes the hook. */
+export function updateCommands(server: string) {
+  return {
+    unix: `curl -fsSL ${server}/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --update`,
+    windows: `irm ${server}/api/hook/install.mjs -OutFile $env:TEMP\\att-install.mjs; node $env:TEMP\\att-install.mjs --update`,
+  };
+}
+
+function OsCommands({ cmds, children }: { cmds: { unix: string; windows: string }; children?: React.ReactNode }) {
   const [os, setOs] = useState<"unix" | "windows">(() =>
     typeof navigator !== "undefined" && /Win/i.test(navigator.userAgent) ? "windows" : "unix",
   );
-  const cmds = installCommands(server, keyValue);
   return (
     <div className="stack" style={{ gap: 10 }}>
       <div className="seg" role="tablist" aria-label="Operating system">
@@ -27,11 +34,30 @@ export function InstallSnippet({ server, keyValue }: { server: string; keyValue:
         </button>
       </div>
       <CodeBox code={cmds[os]} />
-      <p className="hint" style={{ margin: 0 }}>
-        Needs Node 18 or newer on that computer. The installer saves the key, adds the hook to your user-level Claude Code settings (with a
-        backup), and checks that it can reach this server. Run it again any time to update the hook.
-      </p>
+      {children && (
+        <p className="hint" style={{ margin: 0 }}>
+          {children}
+        </p>
+      )}
     </div>
+  );
+}
+
+export function InstallSnippet({ server, keyValue }: { server: string; keyValue: string }) {
+  return (
+    <OsCommands cmds={installCommands(server, keyValue)}>
+      Needs Node 18 or newer on that computer. The installer saves the key, adds the hook to your user-level Claude Code settings (with a
+      backup), and checks that it can reach this server.
+    </OsCommands>
+  );
+}
+
+export function UpdateSnippet({ server }: { server: string }) {
+  return (
+    <OsCommands cmds={updateCommands(server)}>
+      Run this on a computer that is already set up. It downloads the latest hook and rewrites the hook entries, keeping the saved key. If
+      that computer has no saved key, or the key was revoked, it stops and tells you to create a new one here.
+    </OsCommands>
   );
 }
 
