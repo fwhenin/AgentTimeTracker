@@ -72,6 +72,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     points: [
       "Each computer gets its own key. Create one, then run the install command on that computer.",
       "Use the update command to refresh the hook later. It keeps the saved key.",
+      "Already used Claude Code before installing? The import command adds those past sessions.",
       "Estimates run either on this server with an API key, or on each computer through Claude Code.",
     ],
   },

@@ -3,6 +3,8 @@
 //
 //   node install.mjs --key att_xxx [--server https://att.example.com] [--claude-dir ~/.claude]
 //   node install.mjs --update        (refresh the hook, keep the key already saved here)
+//   node install.mjs --import [--since 2026-11-01] [--until 2026-11-30] [--dry-run]
+//                                    (add past sessions from ~/.claude/projects; safe to re-run)
 //   node install.mjs --uninstall
 //
 // What it does:
@@ -11,10 +13,11 @@
 //   3. Adds hook entries to your user-level Claude Code settings (~/.claude/settings.json),
 //      keeping everything else in that file and writing a backup first.
 
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 const DEFAULT_SERVER = "__ATT_SERVER_URL__";
 const DIR = process.env.ATT_HOME || path.join(os.homedir(), ".agent-time-tracker");
@@ -118,6 +121,242 @@ function findClaude() {
   }
 }
 
+
+// ---------------- history import ----------------
+
+function textOf(content) {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b) => b && b.type === "text" && typeof b.text === "string")
+    .map((b) => b.text)
+    .join("\n");
+}
+
+/** A message the person typed (not a tool result, slash-command echo or system note). */
+function isPrompt(o) {
+  if (o.type !== "user" || o.isSidechain || o.isMeta || !o.message) return false;
+  const c = o.message.content;
+  if (Array.isArray(c) && c.some((b) => b && b.type === "tool_result")) return false;
+  const t = textOf(c).trim();
+  if (!t) return false;
+  if (/^<(command-|local-command|bash-|user-memory|system-reminder)/.test(t)) return false;
+  if (/^Caveat: The messages below were generated/.test(t)) return false;
+  if (/^\[Request interrupted by user/.test(t)) return false;
+  return true;
+}
+
+/**
+ * Rebuild the hook events of one session from its transcript lines, using the
+ * timestamps Claude Code wrote. `seen` holds message uuids from transcripts
+ * already read, so history copied into a resumed session isn't counted twice.
+ */
+export function transcriptToEvents(lines, { seen = new Set(), host = null } = {}) {
+  const entries = [];
+  let sessionId = null;
+  let cwd = null;
+  let branch = null;
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (!o || typeof o !== "object") continue;
+    if (o.sessionId && !sessionId) sessionId = o.sessionId;
+    if (o.cwd && !cwd) cwd = o.cwd;
+    if (o.gitBranch && o.gitBranch !== "HEAD") branch = o.gitBranch;
+    if (o.type !== "user" && o.type !== "assistant") continue;
+    if (!o.timestamp || Number.isNaN(Date.parse(o.timestamp))) continue;
+    if (o.uuid) {
+      if (seen.has(o.uuid)) continue;
+      seen.add(o.uuid);
+    }
+    entries.push(o);
+  }
+  entries.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+  if (!sessionId || !entries.some(isPrompt)) return null;
+
+  const base = { session_id: sessionId, cwd, host };
+  const events = [];
+  const push = (event, ts, extra = {}) => events.push({ ...base, event, ts, ...extra });
+  let inTurn = false;
+  let last = null;
+  let model = null;
+  push("SessionStart", entries[0].timestamp, { source: "import" });
+  for (const o of entries) {
+    const ts = o.timestamp;
+    if (isPrompt(o)) {
+      if (inTurn && last) push("Stop", last);
+      push("UserPromptSubmit", ts, { prompt: textOf(o.message.content).slice(0, 4000), model });
+      inTurn = true;
+    } else if (o.type === "assistant" && !o.isSidechain && o.message) {
+      if (typeof o.message.model === "string" && !o.message.model.startsWith("<")) model = o.message.model;
+      for (const b of Array.isArray(o.message.content) ? o.message.content : []) {
+        if (b && b.type === "tool_use") push("PreToolUse", ts, { tool_name: String(b.name || "").slice(0, 200) || null });
+      }
+    } else if (o.type === "user" && !o.isSidechain && Array.isArray(o.message?.content)) {
+      for (const b of o.message.content) if (b && b.type === "tool_result") push("PostToolUse", ts);
+    } else {
+      continue; // slash-command echoes and notes don't extend the agent's turn
+    }
+    last = ts;
+  }
+  if (inTurn) push("Stop", last);
+  const end = entries[entries.length - 1].timestamp;
+  push("SessionEnd", end, { reason: "imported" });
+  return { sessionId, cwd, branch, start: entries[0].timestamp, end, events };
+}
+
+function transcriptFiles(claudeDir) {
+  const root = path.join(claudeDir, "projects");
+  let dirs = [];
+  try {
+    dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const d of dirs) {
+    let files = [];
+    try {
+      files = fs.readdirSync(path.join(root, d.name), { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const f of files) {
+      if (!f.isFile() || !f.name.endsWith(".jsonl") || f.name.startsWith("agent-")) continue;
+      const file = path.join(root, d.name, f.name);
+      out.push({ file, mtime: fs.statSync(file).mtimeMs });
+    }
+  }
+  // oldest first, so a resumed session's copied history is credited to the original
+  return out.sort((a, b) => a.mtime - b.mtime);
+}
+
+function remoteOf(cwd, cache) {
+  if (!cwd) return null;
+  if (cache.has(cwd)) return cache.get(cwd);
+  let r = null;
+  try {
+    if (fs.existsSync(cwd)) {
+      r = execFileSync("git", ["-C", cwd, "config", "--get", "remote.origin.url"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    }
+  } catch {}
+  cache.set(cwd, r);
+  return r;
+}
+
+function localDay(ts) {
+  const d = new Date(ts);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+async function importHistory(args, server, key) {
+  const claudeDir = args["claude-dir"] ? expandHome(String(args["claude-dir"])) : process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), ".claude");
+  const since = typeof args.since === "string" ? args.since : null;
+  const until = typeof args.until === "string" ? args.until : null;
+  for (const [k, v] of [["since", since], ["until", until]]) if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) fail(`--${k} must look like 2026-11-01`);
+  const dry = !!args["dry-run"];
+  const files = transcriptFiles(claudeDir);
+  console.log(`  Found ${files.length} session transcripts in ${path.join(claudeDir, "projects")}${dry ? " (dry run, nothing is sent)" : ""}\n`);
+
+  const host = { hostname: os.hostname(), os: `${process.platform} ${os.release()}` };
+  const seen = new Set();
+  const remotes = new Map();
+  const counts = { created: 0, exists: 0, skipped: 0, recent: 0, failed: 0 };
+  const toEstimate = [];
+  let cfg = {};
+  for (const { file, mtime } of files) {
+    let s;
+    try {
+      s = transcriptToEvents(fs.readFileSync(file, "utf8").split("\n"), { seen, host });
+    } catch (e) {
+      counts.failed++;
+      console.log(`  ! ${file}: ${e.message}`);
+      continue;
+    }
+    if (!s) {
+      counts.skipped++;
+      continue;
+    }
+    const day = localDay(s.start);
+    if ((since && day < since) || (until && day > until)) {
+      counts.skipped++;
+      continue;
+    }
+    // possibly still open; the hook (or the next import) will pick it up
+    if (Date.now() - mtime < 10 * 60_000) {
+      counts.recent++;
+      continue;
+    }
+    const git = { remote: remoteOf(s.cwd, remotes), branch: s.branch, head: null };
+    for (const e of s.events) e.git = git;
+    const label = `${day}  ${path.basename(s.cwd || "?")}  ${s.sessionId.slice(0, 8)}`;
+    if (dry) {
+      console.log(`  · ${label}  (${s.events.length} events)`);
+      counts.created++;
+      continue;
+    }
+    try {
+      const r = await post(server, key, "/api/ingest/import", { session_id: s.sessionId, events: s.events });
+      cfg = r.config || cfg;
+      counts[r.status === "created" ? "created" : "exists"]++;
+      if (r.status === "created") console.log(`  + ${label}`);
+      if (r.needsTranscript && cfg.uploadTranscripts !== false) {
+        const gz = zlib.gzipSync(fs.readFileSync(file));
+        const up = await fetch(`${server}/api/ingest/transcript?session_id=${encodeURIComponent(s.sessionId)}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${key}`, "content-type": "application/gzip" },
+          body: gz,
+        });
+        if (!up.ok) console.log(`  ! transcript for ${label} not uploaded (${up.status})`);
+        else if (cfg.estimateMode === "local") toEstimate.push(s.sessionId);
+      }
+    } catch (e) {
+      counts.failed++;
+      console.log(`  ! ${label}: ${e.message}`);
+    }
+  }
+
+  console.log(
+    `\n  ${dry ? "Would add" : "Added"} ${counts.created} sessions. ` +
+      `${counts.exists} were already in the tracker, ${counts.skipped} were empty or outside the dates` +
+      (counts.recent ? `, ${counts.recent} changed in the last 10 minutes and were left for later` : "") +
+      (counts.failed ? `, ${counts.failed} failed (run again to retry)` : "") +
+      ".",
+  );
+  if (toEstimate.length) await startLocalEstimates(server, toEstimate, cfg);
+  else if (counts.created && cfg.estimateMode === "server") console.log("  Developer estimates are running on the server.");
+}
+
+async function post(server, key, route, body) {
+  const res = await fetch(`${server}${route}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (res.status === 401) fail("The saved key was rejected (it may have been revoked). Create a new key in Settings.");
+  if (!res.ok) throw new Error(`server answered ${res.status}`);
+  return res.json();
+}
+
+/** Local estimate mode: hand the new sessions to the hook's background worker, which runs them through Claude Code. */
+async function startLocalEstimates(server, ids, cfg) {
+  const hookPath = path.join(DIR, "hook.mjs");
+  if (!fs.existsSync(hookPath)) return console.log("  ! Hook not installed here, so local estimates can't run. Run the installer first.");
+  // the worker needs a hook new enough to read a task file
+  const res = await fetch(`${server}/api/hook/hook.mjs`).catch(() => null);
+  if (res && res.ok) fs.writeFileSync(hookPath, await res.text());
+  const taskFile = path.join(DIR, `import-estimates-${Date.now()}.json`);
+  fs.writeFileSync(taskFile, JSON.stringify({ tasks: ids.map((id) => ({ kind: "estimate", session_id: id })), model: cfg.localModel || null }));
+  const child = spawn(process.execPath, [hookPath, "--worker", `@${taskFile}`], { detached: true, stdio: "ignore", windowsHide: true });
+  child.unref();
+  console.log(`  Running ${ids.length} developer estimates in the background with Claude Code. They appear in the tracker as they finish.`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   const file = settingsPath(args);
@@ -141,7 +380,7 @@ async function main() {
   const cfgFile = path.join(DIR, "config.json");
   // --update: reuse what an earlier install saved, unless --key/--server say otherwise
   let saved = {};
-  if (args.update && !args.key) {
+  if ((args.update || args.import) && !args.key) {
     try {
       saved = JSON.parse(fs.readFileSync(cfgFile, "utf8"));
     } catch {
@@ -174,6 +413,11 @@ async function main() {
   if (!ping.ok) fail(`Server answered ${ping.status}.`);
   const info = await ping.json();
   ok(`Key accepted for machine "${info.machine}"`);
+
+  if (args.import) {
+    await importHistory(args, server, key);
+    return;
+  }
 
   const res = await fetch(`${server}/api/hook/hook.mjs`).catch((e) => fail(`Could not download the hook: ${e.message}`));
   if (!res.ok) fail(`Could not download the hook (${res.status}).`);
@@ -221,4 +465,5 @@ async function main() {
   );
 }
 
-main().catch((e) => fail(e.stack || String(e)));
+// tests import transcriptToEvents without running the installer
+if (!process.env.ATT_INSTALL_NO_MAIN) main().catch((e) => fail(e.stack || String(e)));

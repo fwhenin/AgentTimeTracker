@@ -19,6 +19,15 @@ export function updateCommands(server: string) {
   };
 }
 
+/** Past sessions from ~/.claude/projects on a computer that already has a key. Safe to re-run. */
+export function importCommands(server: string, since: string) {
+  const range = since ? ` --since ${since}` : "";
+  return {
+    unix: `curl -fsSL ${server}/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --import${range}`,
+    windows: `irm ${server}/api/hook/install.mjs -OutFile $env:TEMP\\att-install.mjs; node $env:TEMP\\att-install.mjs --import${range}`,
+  };
+}
+
 function OsCommands({ cmds, children }: { cmds: { unix: string; windows: string }; children?: React.ReactNode }) {
   const [os, setOs] = useState<"unix" | "windows">(() =>
     typeof navigator !== "undefined" && /Win/i.test(navigator.userAgent) ? "windows" : "unix",
@@ -58,6 +67,23 @@ export function UpdateSnippet({ server }: { server: string }) {
       Run this on a computer that is already set up. It downloads the latest hook and rewrites the hook entries, keeping the saved key. If
       that computer has no saved key, or the key was revoked, it stops and tells you to create a new one here.
     </OsCommands>
+  );
+}
+
+export function ImportSnippet({ server }: { server: string }) {
+  const [since, setSince] = useState("");
+  return (
+    <div className="stack" style={{ gap: 10 }}>
+      <label className="field" style={{ maxWidth: 220 }}>
+        <span>Only sessions since (optional)</span>
+        <input type="date" value={since} onChange={(e) => setSince(e.target.value)} />
+      </label>
+      <OsCommands cmds={importCommands(server, since)}>
+        Run this on a computer that is already set up. It reads the Claude Code sessions saved on that computer, rebuilds their timing from the
+        timestamps, and adds the ones the tracker doesn’t have yet. Running it again only adds what’s new. Add --until 2026-11-30 to stop at a
+        date, or --dry-run to see what it would add.
+      </OsCommands>
+    </div>
   );
 }
 

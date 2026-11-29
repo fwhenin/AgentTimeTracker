@@ -378,7 +378,12 @@ function withLock(name, fn) {
 }
 
 async function workerMain(arg) {
-  const task = JSON.parse(arg);
+  // "@file" carries a task list too long for a command line (history import)
+  let task;
+  if (arg.startsWith("@")) {
+    task = JSON.parse(fs.readFileSync(arg.slice(1), "utf8"));
+    fs.rmSync(arg.slice(1), { force: true });
+  } else task = JSON.parse(arg);
   const cfg = config();
   const uploads = task.tasks.filter((t) => t.kind === "upload");
   const estimates = [...new Set(task.tasks.filter((t) => t.kind === "estimate").map((t) => t.session_id))];

@@ -96,6 +96,16 @@ To update the hook later, run the installer with `--update` instead of `--key` (
 curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --update
 ```
 
+### Importing past sessions
+
+Sessions from before the hook was installed can be added from the transcripts Claude Code keeps in `~/.claude/projects` (Settings shows the command):
+
+```bash
+curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --import --since 2026-11-01
+```
+
+It uses the key saved on that computer and rebuilds each session's prompts, tool calls and turns from the transcript timestamps. Then it uploads the session and its transcript, matches it to a project with the usual rules, and queues an estimate. Options: `--since` and `--until` (local dates), and `--dry-run`. It is safe to run any number of times. A session the tracker already has from that computer, whether tracked live or imported earlier, is left exactly as it is. The check happens in the same database transaction that creates the session. Transcripts changed in the last 10 minutes are skipped, since they may still be in use. Waiting for a permission prompt can't be told apart from agent work in a transcript, so imported agent time can run slightly high.
+
 What the hook sends:
 
 - **On each event:** the event name, time, folder, git remote, branch and HEAD, hostname, tool name, and the first 4,000 characters of each prompt.

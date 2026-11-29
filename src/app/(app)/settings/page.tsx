@@ -1,7 +1,7 @@
 import { requireUid } from "@/lib/auth";
 import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
-import { NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
+import { ImportSnippet, NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
 import { sql } from "@/lib/db";
 import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import type { SP } from "@/lib/filters";
@@ -115,6 +115,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <summary className="small">Update the hook on a computer</summary>
             <div style={{ marginTop: 10 }}>
               <UpdateSnippet server={server} />
+            </div>
+          </details>
+          <details className="disclose">
+            <summary className="small">Import past sessions from a computer</summary>
+            <div style={{ marginTop: 10 }}>
+              <ImportSnippet server={server} />
             </div>
           </details>
           <details className="disclose">
