@@ -1,14 +1,9 @@
 import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  assignSessionAction,
-  editEstimateAction,
-  reestimateAction,
-  revertEstimateAction,
-  toggleExcludeAction,
-} from "@/app/actions";
+import { assignSessionAction, editEstimateAction, reestimateAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
 import { DayTimeline, ProjectChip } from "@/components/charts";
+import { ActionMenu, SidePanel } from "@/components/menus";
 import { sql } from "@/lib/db";
 import type { DiffStats } from "@/lib/estimate";
 import { fmtDate, fmtTime, hm, ratio } from "@/lib/format";
@@ -76,7 +71,15 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
     left join transcripts t on t.session_id = s.id where s.id = ${id} and s.user_id = ${uid}`;
   if (!s) notFound();
   const [est] = await sql<Est[]>`select * from estimates where session_id = ${id}`;
-  const events = await sql<{ id: string; type: string; ts: Date; tool_name: string | null; data: Record<string, string> | null }[]>`
+  const events = await sql<
+    {
+      id: string;
+      type: string;
+      ts: Date;
+      tool_name: string | null;
+      data: Record<string, string> | null;
+    }[]
+  >`
     select id, type, ts, tool_name, data from events where session_id = ${id} order by ts desc limit 400`;
   const tl = (await timelinesFor(uid, [s])).get(id);
   const { projects } = await lookups(uid);
@@ -96,21 +99,64 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       <div className="page-head">
         <div style={{ minWidth: 0, flex: 1 }}>
           <div className="eyebrow">
-            <Link href="/sessions">Sessions</Link> · {fmtDate(s.started_at, tz, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}
+            <Link href="/sessions">Sessions</Link> ·{" "}
+            {fmtDate(s.started_at, tz, {
+              weekday: "short",
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })}
           </div>
           <h1 style={{ overflowWrap: "anywhere" }}>{s.title || "Untitled session"}</h1>
           <div className="row" style={{ marginTop: 10 }}>
             <ProjectChip name={s.project_name} color={s.project_color} href={s.project_id ? `/projects/${s.project_id}` : "/unassigned"} />
-            {tl?.live ? <span className="live">Running</span> : <span className="badge neutral">{s.end_reason === "inactive" ? "Closed after inactivity" : "Ended"}</span>}
+            {tl?.live ? (
+              <span className="live">Running</span>
+            ) : (
+              <span className="badge neutral">{s.end_reason === "inactive" ? "Closed after inactivity" : "Ended"}</span>
+            )}
             {s.excluded && <span className="badge red">Excluded from reports</span>}
           </div>
         </div>
-        <form action={toggleExcludeAction}>
-          <input type="hidden" name="sessionId" value={id} />
-          <button className="btn" type="submit">
-            {s.excluded ? "Include in reports" : "Exclude from reports"}
-          </button>
-        </form>
+        <ActionMenu label="Actions">
+          <form action={toggleExcludeAction}>
+            <input type="hidden" name="sessionId" value={id} />
+            <button className="menu-item" type="submit">
+              {s.excluded ? "Include in reports" : "Exclude from reports"}
+            </button>
+          </form>
+          {settings.estimateMode !== "off" && s.transcript_bytes && (
+            <form action={reestimateAction}>
+              <input type="hidden" name="sessionId" value={id} />
+              <button className="menu-item" type="submit">
+                {est ? "Estimate again" : "Estimate now"}
+              </button>
+            </form>
+          )}
+          {est?.edited && est.original_hours != null && (
+            <form action={revertEstimateAction}>
+              <input type="hidden" name="sessionId" value={id} />
+              <button className="menu-item" type="submit">
+                Revert to model’s {Number(est.original_hours).toFixed(2)} h
+              </button>
+            </form>
+          )}
+          <form action={editEstimateAction} className="menu-form">
+            <input type="hidden" name="sessionId" value={id} />
+            <div className="menu-title">Set your own estimate</div>
+            <label className="field">
+              <span>Hours</span>
+              <input type="number" name="hours" step="0.25" min="0" defaultValue={est?.hours ?? ""} required />
+            </label>
+            <label className="field">
+              <span>Note (optional)</span>
+              <input type="text" name="note" placeholder="Why you changed it" />
+            </label>
+            <button className="btn primary sm" type="submit">
+              Save estimate
+            </button>
+          </form>
+        </ActionMenu>
       </div>
 
       <div className="kpis">
@@ -134,7 +180,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               ? est.edited
                 ? "Edited by you"
                 : `${est.confidence ?? ""} confidence · ${est.source}`
-              : est?.status ?? "Not estimated yet"}
+              : (est?.status ?? "Not estimated yet")}
           </div>
         </div>
         <div className="kpi k-ratio">
@@ -146,123 +192,9 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
         </div>
       </div>
 
-      <section className="section card">
-        <div className="card-head">
-          <h2>Timeline</h2>
-          <span className="sub">{ratio(tl?.activeMs ?? 0, tl?.attendedMs ?? 0)}× agent time per attended hour</span>
-        </div>
-        <div className="card-pad">
-          <DayTimeline
-            day={day}
-            tz={tz}
-            lanes={[
-              {
-                id: s.id,
-                label: "This session",
-                color: s.project_color,
-                active: tl?.active ?? [],
-                attended: tl?.attended ?? [],
-                live: tl?.live,
-              },
-            ]}
-          />
-        </div>
-      </section>
-
-      <div className="grid-2 section">
-        <section className="card">
-          <div className="card-head">
-            <h2>Developer-time estimate</h2>
-            {est?.model && <span className="sub mono">{est.model}</span>}
-          </div>
-          <div className="card-pad stack">
-            {est?.status === "error" && <div className="callout red small">The estimate failed: {est.error}</div>}
-            {(est?.status === "pending" || est?.status === "running") && <div className="callout small">Estimate {est.status}… {modeNote}</div>}
-            {!est && <p className="muted small">{s.ended_at ? modeNote : "The estimate runs once the session ends."}</p>}
-            {est?.summary && <p style={{ margin: 0 }}>{est.summary}</p>}
-            {est?.hours != null && est.low_hours != null && (
-              <div className="stat-line">
-                <div>
-                  <div className="v">{Number(est.hours).toFixed(2)}</div>
-                  <div className="l">hours, best guess</div>
-                </div>
-                <div>
-                  <div className="v">
-                    {Number(est.low_hours).toFixed(1)}–{Number(est.high_hours).toFixed(1)}
-                  </div>
-                  <div className="l">range</div>
-                </div>
-                {est.original_hours != null && (
-                  <div>
-                    <div className="v muted">{Number(est.original_hours).toFixed(2)}</div>
-                    <div className="l">model said</div>
-                  </div>
-                )}
-              </div>
-            )}
-            {est?.tasks && est.tasks.length > 0 && (
-              <ul className="tasks">
-                {est.tasks.map((t, i) => (
-                  <li key={i}>
-                    <div>
-                      <div className="title">{t.task}</div>
-                      {t.notes && <div className="sub">{t.notes}</div>}
-                    </div>
-                    <div className="num">{Number(t.hours).toFixed(2)} h</div>
-                  </li>
-                ))}
-              </ul>
-            )}
-            {est?.rationale && (
-              <details className="disclose">
-                <summary>Why this number</summary>
-                <div className="prose small" style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>
-                  {est.rationale}
-                </div>
-              </details>
-            )}
-            <form action={editEstimateAction} className="form-grid" style={{ borderTop: "1px solid var(--rule)", paddingTop: 14 }}>
-              <input type="hidden" name="sessionId" value={id} />
-              <label className="field">
-                <span>Your number (hours)</span>
-                <input type="number" name="hours" step="0.25" min="0" defaultValue={est?.hours ?? ""} required />
-              </label>
-              <label className="field" style={{ gridColumn: "span 2" }}>
-                <span>Note (optional)</span>
-                <input type="text" name="note" placeholder="Why you changed it" />
-              </label>
-              <div className="row">
-                <button className="btn primary" type="submit">
-                  Save estimate
-                </button>
-              </div>
-            </form>
-            <div className="row">
-              {est?.edited && est.original_hours != null && (
-                <form action={revertEstimateAction}>
-                  <input type="hidden" name="sessionId" value={id} />
-                  <button className="btn sm" type="submit">
-                    Revert to model’s {Number(est.original_hours).toFixed(2)} h
-                  </button>
-                </form>
-              )}
-              {settings.estimateMode !== "off" && s.transcript_bytes && (
-                <form action={reestimateAction}>
-                  <input type="hidden" name="sessionId" value={id} />
-                  <button className="btn sm ghost" type="submit">
-                    {est ? "Estimate again" : "Estimate now"}
-                  </button>
-                </form>
-              )}
-            </div>
-          </div>
-        </section>
-
-        <section className="card">
-          <div className="card-head">
-            <h2>Details</h2>
-          </div>
-          <div className="card-pad stack">
+      <div className="session-layout section">
+        <aside className="session-side">
+          <SidePanel title="Details">
             <dl className="kv">
               <dt>Machine</dt>
               <dd>{s.machine_name}</dd>
@@ -284,7 +216,8 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               <dd>
                 {s.transcript_bytes ? (
                   <a href={`/api/sessions/${id}/transcript`}>
-                    {s.transcript_bytes < 10240 ? `${(s.transcript_bytes / 1024).toFixed(1)}` : (s.transcript_bytes / 1024).toFixed(0)} KB compressed, download
+                    {s.transcript_bytes < 10240 ? `${(s.transcript_bytes / 1024).toFixed(1)}` : (s.transcript_bytes / 1024).toFixed(0)} KB
+                    compressed, download
                   </a>
                 ) : (
                   "Not uploaded yet"
@@ -293,7 +226,15 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               <dt>Session ID</dt>
               <dd className="mono tiny">{s.session_key}</dd>
             </dl>
-            <form action={assignSessionAction} className="stack" style={{ borderTop: "1px solid var(--rule)", paddingTop: 14, gap: 10 }}>
+            <form
+              action={assignSessionAction}
+              className="stack"
+              style={{
+                borderTop: "1px solid var(--rule)",
+                paddingTop: 14,
+                gap: 10,
+              }}
+            >
               <input type="hidden" name="sessionId" value={id} />
               <label className="field">
                 <span>Project</span>
@@ -325,31 +266,119 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
                 </span>
               </div>
             </form>
-          </div>
-        </section>
-      </div>
+          </SidePanel>
+        </aside>
+        <div className="session-main">
+          <section className="card">
+            <div className="card-head">
+              <h2>Timeline</h2>
+              <span className="sub">{ratio(tl?.activeMs ?? 0, tl?.attendedMs ?? 0)}× agent time per attended hour</span>
+            </div>
+            <div className="card-pad">
+              <DayTimeline
+                day={day}
+                tz={tz}
+                lanes={[
+                  {
+                    id: s.id,
+                    label: "This session",
+                    color: s.project_color,
+                    active: tl?.active ?? [],
+                    attended: tl?.attended ?? [],
+                    live: tl?.live,
+                  },
+                ]}
+              />
+            </div>
+          </section>
 
-      <section className="section card">
-        <div className="card-head">
-          <h2>Raw events</h2>
-          <span className="sub">{events.length >= 400 ? "Latest 400" : `${events.length} events`}</span>
+          <section className="card">
+            <div className="card-head">
+              <h2>Developer-time estimate</h2>
+              {est?.model && <span className="sub mono">{est.model}</span>}
+            </div>
+            <div className="card-pad stack">
+              {est?.status === "error" && <div className="callout red small">The estimate failed: {est.error}</div>}
+              {(est?.status === "pending" || est?.status === "running") && (
+                <div className="callout small">
+                  Estimate {est.status}… {modeNote}
+                </div>
+              )}
+              {!est && <p className="muted small">{s.ended_at ? modeNote : "The estimate runs once the session ends."}</p>}
+              {est?.summary && <p style={{ margin: 0 }}>{est.summary}</p>}
+              {est?.hours != null && est.low_hours != null && (
+                <div className="stat-line">
+                  <div>
+                    <div className="v">{Number(est.hours).toFixed(2)}</div>
+                    <div className="l">hours, best guess</div>
+                  </div>
+                  <div>
+                    <div className="v">
+                      {Number(est.low_hours).toFixed(1)}–{Number(est.high_hours).toFixed(1)}
+                    </div>
+                    <div className="l">range</div>
+                  </div>
+                  {est.original_hours != null && (
+                    <div>
+                      <div className="v muted">{Number(est.original_hours).toFixed(2)}</div>
+                      <div className="l">model said</div>
+                    </div>
+                  )}
+                </div>
+              )}
+              {est?.tasks && est.tasks.length > 0 && (
+                <ul className="tasks">
+                  {est.tasks.map((t, i) => (
+                    <li key={i}>
+                      <div>
+                        <div className="title">{t.task}</div>
+                        {t.notes && <div className="sub">{t.notes}</div>}
+                      </div>
+                      <div className="num">{Number(t.hours).toFixed(2)} h</div>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {est?.rationale && (
+                <details className="disclose">
+                  <summary>Why this number</summary>
+                  <div className="prose small" style={{ marginTop: 8, whiteSpace: "pre-wrap" }}>
+                    {est.rationale}
+                  </div>
+                </details>
+              )}
+            </div>
+          </section>
+
+          <section className="card">
+            <div className="card-head">
+              <h2>Raw events</h2>
+              <span className="sub">{events.length >= 400 ? "Latest 400" : `${events.length} events`}</span>
+            </div>
+            <div className="card-pad">
+              <ul className="event-log">
+                {events.map((e) => (
+                  <li key={e.id}>
+                    <span className="num muted">{fmtTime(e.ts, tz)}</span>
+                    <span className="mono">{e.type}</span>
+                    <span className="truncate ink2">
+                      {[
+                        e.tool_name,
+                        e.data?.prompt ? `“${e.data.prompt}”` : null,
+                        e.data?.notification_type,
+                        e.data?.source,
+                        e.data?.reason,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </section>
         </div>
-        <div className="card-pad">
-          <ul className="event-log">
-            {events.map((e) => (
-              <li key={e.id}>
-                <span className="num muted">{fmtTime(e.ts, tz)}</span>
-                <span className="mono">{e.type}</span>
-                <span className="truncate ink2">
-                  {[e.tool_name, e.data?.prompt ? `“${e.data.prompt}”` : null, e.data?.notification_type, e.data?.source, e.data?.reason]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-      </section>
+      </div>
     </>
   );
 }

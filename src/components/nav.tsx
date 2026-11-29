@@ -22,9 +22,9 @@ export function SideNav({ unassigned }: { unassigned: number }) {
   return (
     <nav className="nav" aria-label="Main">
       {ITEMS.map((it) => (
-        <Link key={it.href} href={it.href} aria-current={active(path, it.href) ? "page" : undefined}>
+        <Link key={it.href} href={it.href} aria-current={active(path, it.href) ? "page" : undefined} title={it.label}>
           <it.icon />
-          {it.label}
+          <span className="nav-label">{it.label}</span>
           {it.badge && unassigned > 0 ? <span className="badge">{unassigned}</span> : null}
         </Link>
       ))}
@@ -46,5 +46,21 @@ export function TabBar({ unassigned }: { unassigned: number }) {
         </Link>
       ))}
     </nav>
+  );
+}
+
+/** Collapses the sidebar to icons. The choice is kept in a cookie so the server renders it the same way. */
+export function SidebarToggle({ collapsed }: { collapsed: boolean }) {
+  const toggle = () => {
+    const shell = document.querySelector(".shell");
+    const next = !shell?.classList.contains("nav-collapsed");
+    shell?.classList.toggle("nav-collapsed", next);
+    document.cookie = `att_nav=${next ? "collapsed" : "open"}; path=/; max-age=31536000; samesite=lax`;
+  };
+  return (
+    <button type="button" className="sidebar-toggle" onClick={toggle} title="Collapse or expand the sidebar" aria-label="Collapse or expand the sidebar" data-collapsed={collapsed}>
+      <Icon.chevronL className="when-open" />
+      <Icon.chevronR className="when-collapsed" />
+    </button>
   );
 }

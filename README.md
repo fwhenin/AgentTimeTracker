@@ -31,6 +31,8 @@ Raw hook events are stored, and every number is worked out from them when you lo
 
 Light and dark themes follow the system, and you can switch them by hand. The layout works on a phone.
 
+Every page updates live. New sessions, running timers, events, estimates and edits made on another device appear without reloading. The server pushes a small “something changed” event over Server-Sent Events (`/api/live`), and the page re-renders in place. Each user only receives events about their own data. A page doesn't refresh while you're typing in a field, and it catches up when you return to a hidden tab. The sidebar shows whether the live connection is up.
+
 ## Running it
 
 Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests only type-check, test and run `next build`; the image is built on merge.
@@ -50,7 +52,7 @@ echo <token> | docker login ghcr.io -u fwhenin --password-stdin
 
 or make the package public under GitHub → your profile → Packages → agenttimetracker → Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
 
-Database migrations run automatically on startup.
+Database migrations run automatically on startup. Live updates are a long-lived HTTP response (`text/event-stream`) with a heartbeat every 15 seconds, so they work through Traefik, Caddy or nginx with default settings. If you've put a compression or buffering middleware in front of the app, make sure it leaves `text/event-stream` alone. Traefik's `compress` middleware already does.
 
 ### Users and existing data
 

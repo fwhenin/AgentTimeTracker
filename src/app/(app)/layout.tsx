@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { BrandMark } from "@/components/icons";
-import { SideNav, TabBar } from "@/components/nav";
-import { ThemeToggle } from "@/components/theme";
+import { SideNav, SidebarToggle, TabBar } from "@/components/nav";
+import { LiveUpdates } from "@/components/live";
+import { UserMenu } from "@/components/theme";
 import { currentUser } from "@/lib/auth";
+import { cookies } from "next/headers";
 import { sql } from "@/lib/db";
 import { ensureMigrated } from "@/lib/migrate";
 import { authDisabled } from "@/lib/session-token";
@@ -12,11 +14,16 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await ensureMigrated();
   const user = await currentUser();
-  const [{ n }] = user
-    ? await sql<{ n: number }[]>`select count(*)::int as n from sessions where user_id = ${user.uid} and project_id is null and excluded = false`
-    : [{ n: 0 }];
+  const [{ n, running }] = user
+    ? await sql<{ n: number; running: boolean }[]>`select
+        count(*) filter (where project_id is null and excluded = false)::int as n,
+        coalesce(bool_or(ended_at is null), false) as running
+      from sessions where user_id = ${user.uid}`
+    : [{ n: 0, running: false }];
+  const collapsed = (await cookies()).get("att_nav")?.value === "collapsed";
+  const name = user?.name || user?.email || "Signed in";
   return (
-    <div className="shell">
+    <div className={collapsed ? "shell nav-collapsed" : "shell"}>
       <aside className="sidebar">
         <Link href="/" className="brand">
           <BrandMark className="brand-mark" />
@@ -28,15 +35,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </Link>
         <SideNav unassigned={n} />
         <div className="sidebar-foot">
-          <ThemeToggle />
-          <div className="who">
-            <span className="truncate">{user?.name || user?.email || "Signed in"}</span>
-            {!authDisabled() && (
-              <form action="/api/auth/logout" method="post">
-                <button className="btn ghost sm" type="submit">Sign out</button>
-              </form>
-            )}
-          </div>
+          <LiveUpdates running={running} />
+          <UserMenu name={name} signOut={!authDisabled()} />
+          <SidebarToggle collapsed={collapsed} />
         </div>
       </aside>
       <div>
@@ -45,7 +46,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <BrandMark className="brand-mark" />
             <span className="brand-name">Agent Time <em>Tracker</em></span>
           </Link>
-          <ThemeToggle />
+          <div className="topbar-end">
+            <UserMenu name={name} signOut={!authDisabled()} placement="down" />
+          </div>
         </header>
         <main className="main">{children}</main>
       </div>
