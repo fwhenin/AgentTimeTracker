@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -38,7 +39,8 @@ type Est = {
 export default async function SessionPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
   const [s] = await sql<
     {
@@ -71,13 +73,13 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   >`select s.*, m.name as machine_name, p.name as project_name, p.color as project_color, p.idle_cutoff_minutes,
       t.bytes as transcript_bytes, t.uploaded_at as transcript_at
     from sessions s join machines m on m.id = s.machine_id left join projects p on p.id = s.project_id
-    left join transcripts t on t.session_id = s.id where s.id = ${id}`;
+    left join transcripts t on t.session_id = s.id where s.id = ${id} and s.user_id = ${uid}`;
   if (!s) notFound();
   const [est] = await sql<Est[]>`select * from estimates where session_id = ${id}`;
   const events = await sql<{ id: string; type: string; ts: Date; tool_name: string | null; data: Record<string, string> | null }[]>`
     select id, type, ts, tool_name, data from events where session_id = ${id} order by ts desc limit 400`;
-  const tl = (await timelinesFor([s])).get(id);
-  const { projects } = await lookups();
+  const tl = (await timelinesFor(uid, [s])).get(id);
+  const { projects } = await lookups(uid);
   const day = dayKey(s.started_at.getTime(), tz);
   const cutoff = s.idle_cutoff_minutes ?? settings.idleCutoffMinutes;
   const modeNote =

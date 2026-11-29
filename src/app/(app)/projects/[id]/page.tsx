@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { addRuleAction, archiveProjectAction, deleteProjectAction, deleteRuleAction, updateProjectAction } from "@/app/actions";
@@ -17,18 +18,19 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
   const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; archived_at: Date | null }[]>`
-    select id, name, color, idle_cutoff_minutes, notes, archived_at from projects where id = ${id}`;
+    select id, name, color, idle_cutoff_minutes, notes, archived_at from projects where id = ${id} and user_id = ${uid}`;
   if (!p) notFound();
-  const { tags, machines, projects } = await lookups();
+  const { tags, machines, projects } = await lookups(uid);
   const me = projects.find((x) => x.id === id);
   const rules = await sql<{ id: string; kind: string; pattern: string; machine_id: string | null; machine_name: string | null }[]>`
     select r.id, r.kind, r.pattern, r.machine_id, m.name as machine_name from project_rules r
     left join machines m on m.id = r.machine_id where r.project_id = ${id} order by r.kind desc, r.pattern`;
   const { from, to } = monthRange(currentMonth(tz));
-  const rep = await buildReport({ from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000, projectIds: [id] }, "session");
+  const rep = await buildReport({ userId: uid,  from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000, projectIds: [id] }, "session");
 
   return (
     <>

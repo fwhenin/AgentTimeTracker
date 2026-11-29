@@ -5,11 +5,12 @@ import { sql } from "./db";
 let done: Promise<void> | null = null;
 
 export function ensureMigrated(): Promise<void> {
-  if (!done) done = run().catch((e) => { done = null; throw e; });
+  if (!done) done = runMigrations().catch((e) => { done = null; throw e; });
   return done;
 }
 
-async function run() {
+/** Apply any migrations not yet applied. `ensureMigrated` runs this once per process. */
+export async function runMigrations() {
   const dir = path.join(process.cwd(), "migrations");
   await sql`create table if not exists schema_migrations (name text primary key, applied_at timestamptz not null default now())`;
   const applied = new Set((await sql<{ name: string }[]>`select name from schema_migrations`).map((r) => r.name));

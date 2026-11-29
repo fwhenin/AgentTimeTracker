@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Fill a local database with three weeks of made-up sessions so the UI has something to show.
 //   DATABASE_URL=... APP_URL=http://localhost:3000 node scripts/seed-demo.mjs
+// The data belongs to the user with OIDC subject SEED_USER_SUB (default "local", the AUTH_DISABLED user).
 // Events go through the real ingest API; projects, tags and estimates are written directly.
 import crypto from "node:crypto";
 import postgres from "postgres";
@@ -12,9 +13,11 @@ function hash(k) {
   return crypto.createHash("sha256").update(k).digest("hex");
 }
 
+let uid;
+
 async function machine(name, hostname, os) {
   const key = `att_demo_${crypto.randomBytes(8).toString("hex")}`;
-  const [m] = await sql`insert into machines (name, hostname, os) values (${name}, ${hostname}, ${os}) returning id`;
+  const [m] = await sql`insert into machines (user_id, name, hostname, os) values (${uid}, ${name}, ${hostname}, ${os}) returning id`;
   await sql`insert into api_keys (machine_id, prefix, hash) values (${m.id}, ${key.slice(0, 10)}, ${hash(key)})`;
   return { id: m.id, key };
 }
@@ -85,6 +88,9 @@ async function session(m, key, repo, start, turns, os) {
 }
 
 async function main() {
+  const sub = process.env.SEED_USER_SUB || "local";
+  [{ id: uid }] = await sql`insert into users (sub, name) values (${sub}, 'Local user')
+    on conflict (sub) do update set sub = excluded.sub returning id`;
   const desk = await machine("Desktop (Windows)", "FRED-DESKTOP", "win32 10.0.26100");
   const mac = await machine("MacBook", "freds-mbp.local", "darwin 25.1.0");
   desk.hostname = "FRED-DESKTOP";
@@ -92,15 +98,15 @@ async function main() {
   mac.hostname = "freds-mbp.local";
   mac.os = "darwin 25.1.0";
 
-  const [stack] = await sql`insert into tags (name, color) values ('STACK', 'ochre') on conflict (name) do update set name = excluded.name returning id`;
-  const [home] = await sql`insert into tags (name, color) values ('Personal', 'sage') on conflict (name) do update set name = excluded.name returning id`;
+  const [stack] = await sql`insert into tags (user_id, name, color) values (${uid}, 'STACK', 'ochre') on conflict (user_id, name) do update set name = excluded.name returning id`;
+  const [home] = await sql`insert into tags (user_id, name, color) values (${uid}, 'Personal', 'sage') on conflict (user_id, name) do update set name = excluded.name returning id`;
   const projects = [
     { name: "STACK Mobile", color: "clay", tag: stack.id, rule: "github.com/stack-co/mobile-app" },
     { name: "STACK Billing", color: "slate", tag: stack.id, rule: "github.com/stack-co/billing-api" },
     { name: "Homelab", color: "sage", tag: home.id, rule: "github.com/fwhenin/homelab" },
   ];
   for (const p of projects) {
-    const [row] = await sql`insert into projects (name, color) values (${p.name}, ${p.color}) returning id`;
+    const [row] = await sql`insert into projects (user_id, name, color) values (${uid}, ${p.name}, ${p.color}) returning id`;
     await sql`insert into project_tags values (${row.id}, ${p.tag})`;
     await sql`insert into project_rules (project_id, kind, pattern) values (${row.id}, 'remote', ${p.rule})`;
   }
@@ -131,7 +137,7 @@ async function main() {
   }
 
   // estimates for most finished sessions
-  const rows = await sql`select id, prompt_count from sessions where ended_at is not null`;
+  const rows = await sql`select id, prompt_count from sessions where ended_at is not null and user_id = ${uid}`;
   for (const r of rows) {
     if (rnd() < 0.1) continue;
     const h = Math.round((0.5 + rnd() * 3.5 + r.prompt_count * 0.4) * 4) / 4;

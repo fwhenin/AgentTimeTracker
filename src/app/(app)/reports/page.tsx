@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { deletePresetAction, savePresetAction } from "@/app/actions";
 import { ProjectChip } from "@/components/charts";
@@ -33,13 +34,14 @@ function Cells({ r, measures }: { r: Pick<Group, "attendedMs" | "agentMs" | "dev
 
 export default async function Reports({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
   const p = parseReportParams(sp, tz);
   const query = reportQuery(p);
-  const { projects, tags, machines } = await lookups();
-  const presets = await sql<{ id: string; name: string; config: { query: string } }[]>`select id, name, config from report_presets order by name`;
-  const rep = await buildReport(reportFilter(p, tz), p.group);
+  const { projects, tags, machines } = await lookups(uid);
+  const presets = await sql<{ id: string; name: string; config: { query: string } }[]>`select id, name, config from report_presets where user_id = ${uid} order by name`;
+  const rep = await buildReport(reportFilter(uid, p, tz), p.group);
   const t = rep.totals;
   const m = p.measures;
   const month = currentMonth(tz);
@@ -53,7 +55,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   // project-day: group rows under each day with a subtotal
   const byDay = new Map<string, Group[]>();
   if (p.group === "project-day") for (const r of rep.rows) byDay.set(r.day as string, [...(byDay.get(r.day as string) ?? []), r]);
-  const dayTotals = p.group === "project-day" ? (await buildReport(reportFilter(p, tz), "day", rep)).rows : [];
+  const dayTotals = p.group === "project-day" ? (await buildReport(reportFilter(uid, p, tz), "day", rep)).rows : [];
   const dayTotal = new Map(dayTotals.map((r) => [r.day as string, r]));
   const sessionById = new Map(rep.sessions.map((s) => [s.id, s]));
 

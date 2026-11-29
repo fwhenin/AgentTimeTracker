@@ -5,6 +5,7 @@ A small self-hosted app that records how long your Claude Code agents run, how l
 - **Docker Compose**: one Next.js app and Postgres.
 - **Sign-in with any OpenID Connect provider**, for example PocketID.
 - **One key per computer.** Keys are created in the UI, shown once, stored hashed, and can be revoked.
+- **Each user is a tenant.** Everyone who signs in gets their own computers, keys, sessions, projects, tags, rules, report presets and settings, and can't see or change anyone else's.
 - **Claude Code hooks** report sessions. One Node script, no dependencies, on Windows, macOS and Linux.
 
 ## The three numbers
@@ -32,7 +33,7 @@ Light and dark themes follow the system, and you can switch them by hand. The la
 
 ## Running it
 
-Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests build the image without pushing it.
+Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests only type-check, test and run `next build`; the image is built on merge.
 
 ```bash
 cp .env.example .env      # fill in APP_URL, SESSION_SECRET, OIDC_* (and optionally ANTHROPIC_API_KEY)
@@ -49,7 +50,13 @@ echo <token> | docker login ghcr.io -u fwhenin --password-stdin
 
 or make the package public under GitHub → your profile → Packages → agenttimetracker → Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
 
-Database migrations run automatically on startup. The app listens on port 3000; put it behind your usual reverse proxy, and set `APP_URL` to the URL you open in a browser.
+Database migrations run automatically on startup.
+
+### Users and existing data
+
+Every record belongs to one user. A computer's key ties it to the user who created it, so its sessions are theirs, and they are matched only against that user's project rules. Two people working on the same repository each see only their own sessions.
+
+When a v0.1 database is upgraded, everything already in it (computers, keys, sessions, projects, tags, presets and settings) goes to the earliest user who has signed in. If nobody has signed in yet, it waits, unowned and invisible, for the first person to sign in. Nobody after that can claim it. Use `ALLOWED_EMAILS` if only certain people should be able to sign in at all. The app listens on port 3000; put it behind your usual reverse proxy, and set `APP_URL` to the URL you open in a browser.
 
 ### PocketID (or any OIDC provider)
 
@@ -115,6 +122,7 @@ echo 'DATABASE_URL=postgres://…' > .env.local
 echo 'AUTH_DISABLED=true' >> .env.local     # skip sign-in locally
 npm run dev
 npm test                                     # time maths and project matching
+TEST_DATABASE_URL=postgres://…/att_test npm test   # also the tenant-isolation tests (wipes that database)
 node scripts/seed-demo.mjs                   # three weeks of fake sessions to look at
 ```
 
@@ -129,6 +137,6 @@ Layout:
 ## Known limits (v0.1)
 
 - Claude Code only.
-- Single tenant: everyone who can sign in sees everything.
+- There are no shared workspaces or admin roles: each user only sees their own data.
 - The transcript format is internal to Claude Code, so it is parsed defensively. If a future version changes it, estimates may lose detail, but time tracking doesn't depend on it.
 - Agent time counts a turn up to `Stop`. Background subagents that outlive the turn aren't counted separately.

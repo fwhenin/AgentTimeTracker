@@ -49,10 +49,11 @@ export function parseReportParams(sp: SP, tz: string): ReportParams {
   };
 }
 
-export function reportFilter(p: ReportParams, tz: string): Filter {
+export function reportFilter(userId: string, p: ReportParams, tz: string): Filter {
   const [y, m, d] = p.to.split("-").map(Number);
   const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
   return {
+    userId,
     from: dayStart(p.from, tz),
     to: dayStart(next, tz),
     tagIds: p.tags,

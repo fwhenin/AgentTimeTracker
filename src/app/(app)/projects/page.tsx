@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { createProjectAction, createTagAction, deleteTagAction, rematchAllAction } from "@/app/actions";
 import { ProjectChip } from "@/components/charts";
@@ -14,14 +15,16 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Projects" };
 
 export default async function Projects() {
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
-  const { projects, tags } = await lookups();
-  const rules = await sql<{ project_id: string; n: number }[]>`select project_id, count(*)::int as n from project_rules group by project_id`;
+  const { projects, tags } = await lookups(uid);
+  const rules = await sql<{ project_id: string; n: number }[]>`select project_id, count(*)::int as n from project_rules r
+    join projects p on p.id = r.project_id where p.user_id = ${uid} group by project_id`;
   const ruleCount = new Map(rules.map((r) => [r.project_id, r.n]));
   const month = currentMonth(tz);
   const { from, to } = monthRange(month);
-  const rep = await buildReport({ from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000 }, "project");
+  const rep = await buildReport({ userId: uid,  from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000 }, "project");
   const byProject = new Map(rep.rows.map((r) => [r.projectId ?? "", r]));
   const tagName = new Map(tags.map((t) => [t.id, t]));
 

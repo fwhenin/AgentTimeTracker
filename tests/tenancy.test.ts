@@ -1,0 +1,234 @@
+/**
+ * Two users must never see or change each other's data.
+ * Needs a throwaway Postgres: TEST_DATABASE_URL=postgres://… npm test
+ * The test drops and recreates the public schema of that database.
+ */
+import fs from "node:fs";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+const url = process.env.TEST_DATABASE_URL;
+if (url) process.env.DATABASE_URL = url;
+process.env.ANTHROPIC_API_KEY = "";
+
+// Server actions read the signed-in user from the cookie; here the test picks it.
+const auth = vi.hoisted(() => ({ uid: "" }));
+vi.mock("next/cache", () => ({ revalidatePath: () => {} }));
+vi.mock("next/navigation", () => ({
+  redirect: (to: string) => {
+    throw new Error(`redirect:${to}`);
+  },
+  notFound: () => {
+    throw new Error("notFound");
+  },
+}));
+vi.mock("@/lib/auth", async (orig) => {
+  const real = await orig<typeof import("@/lib/auth")>();
+  return { ...real, requireUid: async () => auth.uid, requireUser: async () => ({ uid: auth.uid, name: null, email: null }) };
+});
+
+const { sql } = await import("@/lib/db");
+const { ensureMigrated, runMigrations } = await import("@/lib/migrate");
+const { upsertUser } = await import("@/lib/auth");
+const { createKey, authenticateKey } = await import("@/lib/keys");
+const { ingestEvents, hookConfig } = await import("@/lib/ingest");
+const { querySessions, buildReport, loadSessionTimelines } = await import("@/lib/metrics");
+const { lookups } = await import("@/lib/lookups");
+const { getSettings, saveSettings } = await import("@/lib/settings");
+const { rematchSessions } = await import("@/lib/projects");
+const actions = await import("@/app/actions");
+
+function fd(v: Record<string, string | string[]>) {
+  const f = new FormData();
+  for (const [k, x] of Object.entries(v)) for (const y of Array.isArray(x) ? x : [x]) f.append(k, y);
+  return f;
+}
+async function as<T>(uid: string, fn: () => Promise<T>) {
+  auth.uid = uid;
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof Error && e.message.startsWith("redirect:")) return undefined as T;
+    throw e;
+  }
+}
+const ev = (session_id: string, event: string, min: number, remote = "git@github.com:stack-co/app.git") => ({
+  session_id,
+  event,
+  ts: new Date(Date.UTC(2026, 10, 2, 14, min)).toISOString(),
+  cwd: "/home/x/app",
+  git: { remote, branch: "main", head: "abc" },
+});
+const ALL = { from: Date.UTC(2026, 10, 1), to: Date.UTC(2026, 11, 1) };
+
+async function freshSchema() {
+  await sql.unsafe("drop schema public cascade; create schema public;");
+}
+
+describe.skipIf(!url)("tenancy", () => {
+  let alice = "";
+  let bob = "";
+  let aliceMachine = "";
+  let bobMachine = "";
+  let aliceKey = "";
+
+  beforeAll(async () => {
+    await freshSchema();
+    await runMigrations();
+    await ensureMigrated();
+    alice = await upsertUser("alice-sub", "alice@example.com", "Alice");
+    bob = await upsertUser("bob-sub", "bob@example.com", "Bob");
+    [{ id: aliceMachine }] = await sql`insert into machines (user_id, name) values (${alice}, 'Alice laptop') returning id`;
+    [{ id: bobMachine }] = await sql`insert into machines (user_id, name) values (${bob}, 'Bob laptop') returning id`;
+    aliceKey = await createKey(aliceMachine);
+    // Both work on the same repository, which is the hardest case for matching.
+    await ingestEvents(aliceMachine, alice, [ev("a1", "SessionStart", 0), ev("a1", "UserPromptSubmit", 1), ev("a1", "Stop", 20)]);
+    await ingestEvents(bobMachine, bob, [ev("b1", "SessionStart", 0), ev("b1", "UserPromptSubmit", 1), ev("b1", "Stop", 50)]);
+  });
+
+  it("keys identify the machine's owner, and sessions take that owner", async () => {
+    const m = await authenticateKey(new Request("http://x", { headers: { authorization: `Bearer ${aliceKey}` } }));
+    expect(m?.userId).toBe(alice);
+    const rows = await sql<{ session_key: string; user_id: string }[]>`select session_key, user_id from sessions order by session_key`;
+    expect(rows).toEqual([
+      { session_key: "a1", user_id: alice },
+      { session_key: "b1", user_id: bob },
+    ]);
+  });
+
+  it("session lists, reports and timelines only show the user's own sessions", async () => {
+    const a = await querySessions({ userId: alice, ...ALL });
+    const b = await querySessions({ userId: bob, ...ALL });
+    expect(a.map((s) => s.session_key)).toEqual(["a1"]);
+    expect(b.map((s) => s.session_key)).toEqual(["b1"]);
+    const rep = await buildReport({ userId: alice, ...ALL }, "project");
+    expect(rep.totals.sessions).toBe(1);
+    expect(Math.round(rep.totals.agentMs / 60_000)).toBe(19);
+    expect(await loadSessionTimelines(alice, [b[0].id])).toEqual([]);
+  });
+
+  it("projects, rules and tags only match and show within one tenant", async () => {
+    await as(alice, () => actions.createTagAction(fd({ name: "STACK", color: "ochre" })));
+    await as(bob, () => actions.createTagAction(fd({ name: "STACK", color: "sage" }))); // same name is fine
+    const [aliceTag] = (await lookups(alice)).tags;
+    await as(alice, () => actions.createProjectAction(fd({ name: "Alice app", color: "clay", tags: aliceTag.id })));
+    const [proj] = (await lookups(alice)).projects;
+    await as(alice, () => actions.addRuleAction(fd({ projectId: proj.id, kind: "remote", pattern: "github.com/stack-co/app" })));
+
+    const [a1] = await querySessions({ userId: alice, ...ALL });
+    const [b1] = await querySessions({ userId: bob, ...ALL });
+    expect(a1.project_id).toBe(proj.id);
+    expect(b1.project_id).toBeNull(); // Alice's rule doesn't claim Bob's session
+
+    await rematchSessions(bob);
+    expect((await querySessions({ userId: bob, ...ALL }))[0].project_id).toBeNull();
+
+    const lb = await lookups(bob);
+    expect(lb.projects).toEqual([]);
+    expect(lb.tags.map((t) => t.name)).toEqual(["STACK"]);
+    expect(lb.tags[0].id).not.toBe(aliceTag.id);
+    expect(lb.machines.map((m) => m.name)).toEqual(["Bob laptop"]);
+  });
+
+  it("new sessions from a machine are matched with its owner's rules only", async () => {
+    await ingestEvents(bobMachine, bob, [ev("b2", "SessionStart", 30)]);
+    const [b2] = await sql<{ project_id: string | null }[]>`select project_id from sessions where session_key = 'b2'`;
+    expect(b2.project_id).toBeNull();
+  });
+
+  it("actions can't reach another user's rows", async () => {
+    const [proj] = (await lookups(alice)).projects;
+    const [a1] = await querySessions({ userId: alice, ...ALL });
+    const [b1] = await querySessions({ userId: bob, ...ALL });
+    const [{ id: keyId }] = await sql`select id from api_keys where machine_id = ${aliceMachine}`;
+    const [aliceTag] = (await lookups(alice)).tags;
+
+    await as(bob, () => actions.renameMachineAction(fd({ machineId: aliceMachine, name: "pwned" })));
+    await as(bob, () => actions.deleteMachineAction(fd({ machineId: aliceMachine, confirm: "delete" })));
+    await as(bob, () => actions.revokeKeyAction(fd({ keyId })));
+    await as(bob, () => actions.updateProjectAction(fd({ projectId: proj.id, name: "pwned", color: "sage" })));
+    await as(bob, () => actions.archiveProjectAction(fd({ projectId: proj.id })));
+    await as(bob, () => actions.addRuleAction(fd({ projectId: proj.id, kind: "path", pattern: "/" })));
+    await as(bob, () => actions.deleteTagAction(fd({ tagId: aliceTag.id })));
+    await as(bob, () => actions.toggleExcludeAction(fd({ sessionId: a1.id })));
+    await as(bob, () => actions.editEstimateAction(fd({ sessionId: a1.id, hours: "99" })));
+    await as(bob, () => actions.assignSessionAction(fd({ sessionId: a1.id, projectId: "__none" })));
+    // Bob can't file his own session under Alice's project, or tag his project with her tag.
+    await as(bob, () => actions.assignSessionAction(fd({ sessionId: b1.id, projectId: proj.id })));
+    await as(bob, () => actions.createProjectAction(fd({ name: "Bob app", color: "sage", tags: aliceTag.id })));
+    await as(bob, () => actions.deleteProjectAction(fd({ projectId: proj.id, confirm: "delete" })));
+
+    const [m] = await sql`select name from machines where id = ${aliceMachine}`;
+    expect(m.name).toBe("Alice laptop");
+    const [k] = await sql`select revoked_at from api_keys where id = ${keyId}`;
+    expect(k.revoked_at).toBeNull();
+    const [p] = await sql`select name, archived_at from projects where id = ${proj.id}`;
+    expect(p).toEqual({ name: "Alice app", archived_at: null });
+    expect(await sql`select 1 from project_rules where project_id = ${proj.id} and kind = 'path'`).toHaveLength(0);
+    expect(await sql`select 1 from tags where id = ${aliceTag.id}`).toHaveLength(1);
+    const [s] = await sql`select excluded, project_id from sessions where id = ${a1.id}`;
+    expect(s).toEqual({ excluded: false, project_id: proj.id });
+    expect(await sql`select 1 from estimates where session_id = ${a1.id}`).toHaveLength(0);
+    expect((await querySessions({ userId: bob, ...ALL })).every((x) => x.project_id !== proj.id)).toBe(true);
+    const bobProj = (await lookups(bob)).projects.find((x) => x.name === "Bob app");
+    expect(bobProj?.tag_ids).toEqual([]);
+  });
+
+  it("the database refuses a session pointing at another user's project", async () => {
+    const [proj] = (await lookups(alice)).projects;
+    await expect(sql`update sessions set project_id = ${proj.id} where session_key = 'b1'`).rejects.toThrow();
+  });
+
+  it("settings are per user, and the hook gets its owner's settings", async () => {
+    await saveSettings(alice, { timezone: "Europe/Paris", uploadTranscripts: false });
+    expect((await getSettings(alice)).timezone).toBe("Europe/Paris");
+    expect((await getSettings(bob)).timezone).not.toBe("Europe/Paris");
+    expect((await hookConfig(aliceMachine, alice)).uploadTranscripts).toBe(false);
+    expect((await hookConfig(bobMachine, bob)).uploadTranscripts).toBe(true);
+  });
+
+  it("presets are per user", async () => {
+    await as(alice, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=a" })));
+    await as(bob, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=b" })));
+    const [ap] = await sql`select id from report_presets where user_id = ${alice}`;
+    await as(bob, () => actions.deletePresetAction(fd({ presetId: ap.id })));
+    const rows = await sql<{ user_id: string; config: { query: string } }[]>`select user_id, config from report_presets order by user_id`;
+    expect(rows).toHaveLength(2);
+    expect(rows.find((r) => r.user_id === alice)?.config.query).toBe("from=a");
+  });
+});
+
+describe.skipIf(!url)("upgrading a single-tenant database", () => {
+  afterAll(async () => {
+    await sql.end().catch(() => {});
+  });
+
+  it("gives existing data to the first person who signs in, and nobody else", async () => {
+    await freshSchema();
+    // the v0.1 schema, with data and no users (nobody had signed in yet)
+    await sql.unsafe(fs.readFileSync(path.join(process.cwd(), "migrations/001_init.sql"), "utf8"));
+    await sql`create table schema_migrations (name text primary key, applied_at timestamptz not null default now())`;
+    await sql`insert into schema_migrations (name) values ('001_init.sql')`;
+    const [m] = await sql`insert into machines (name) values ('Old desktop') returning id`;
+    const [p] = await sql`insert into projects (name) values ('STACK') returning id`;
+    await sql`insert into tags (name) values ('Client')`;
+    await sql`insert into settings (key, value) values ('timezone', '"Asia/Tokyo"')`;
+    await sql`insert into sessions (machine_id, session_key, started_at, last_event_at, project_id, assignment)
+      values (${m.id}, 'old', now(), now(), ${p.id}, 'auto')`;
+
+    await runMigrations();
+    await ensureMigrated();
+    const first = await upsertUser("freddy-sub", null, "Freddy");
+    const second = await upsertUser("other-sub", null, "Other");
+
+    const mine = await querySessions({ userId: first, from: 0, to: Date.now() + 86400_000 });
+    expect(mine.map((s) => s.session_key)).toEqual(["old"]);
+    expect(mine[0].project_id).toBe(p.id);
+    expect((await lookups(first)).tags.map((t) => t.name)).toEqual(["Client"]);
+    expect((await getSettings(first)).timezone).toBe("Asia/Tokyo");
+
+    expect(await querySessions({ userId: second, from: 0, to: Date.now() + 86400_000 })).toEqual([]);
+    const theirs = await lookups(second);
+    expect([theirs.projects, theirs.tags, theirs.machines]).toEqual([[], [], []]);
+  });
+});

@@ -27,20 +27,21 @@ export const DEFAULT_SETTINGS: AppSettings = {
   estimateGuidance: "",
 };
 
-export async function getSettings(): Promise<AppSettings> {
+export async function getSettings(userId: string | null): Promise<AppSettings> {
   await ensureMigrated();
-  const rows = await sql<{ key: string; value: unknown }[]>`select key, value from settings`;
+  if (!userId) return { ...DEFAULT_SETTINGS };
+  const rows = await sql<{ key: string; value: unknown }[]>`select key, value from settings where user_id = ${userId}`;
   const s: Record<string, unknown> = { ...DEFAULT_SETTINGS };
   for (const r of rows) if (r.key in s) s[r.key] = r.value;
   return s as AppSettings;
 }
 
-export async function saveSettings(patch: Partial<AppSettings>) {
+export async function saveSettings(userId: string, patch: Partial<AppSettings>) {
   await ensureMigrated();
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
-    await sql`insert into settings (key, value) values (${key}, ${sql.json(value as never)})
-      on conflict (key) do update set value = excluded.value`;
+    await sql`insert into settings (user_id, key, value) values (${userId}, ${key}, ${sql.json(value as never)})
+      on conflict (user_id, key) do update set value = excluded.value`;
   }
 }
 
@@ -50,4 +51,10 @@ export function serverKeyConfigured() {
 
 export function appUrl(): string {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+}
+
+/** Settings of whoever owns a session (estimates and sweeps run outside a signed-in request). */
+export async function sessionOwnerSettings(sessionId: string): Promise<AppSettings> {
+  const [row] = await sql<{ user_id: string | null }[]>`select user_id from sessions where id = ${sessionId}`;
+  return getSettings(row?.user_id ?? null);
 }

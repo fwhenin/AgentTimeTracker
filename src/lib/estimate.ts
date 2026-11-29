@@ -3,7 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { sql } from "./db";
-import { getSettings } from "./settings";
+import { sessionOwnerSettings } from "./settings";
 import { HOUR } from "./time";
 import { loadSessionTimelines } from "./metrics";
 
@@ -149,7 +149,7 @@ export type DiffStats = {
 };
 
 export async function buildEstimatePrompt(sessionId: string): Promise<{ system: string; user: string } | null> {
-  const settings = await getSettings();
+  const settings = await sessionOwnerSettings(sessionId);
   const rows = await sql<
     {
       id: string;
@@ -161,15 +161,16 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
       started_at: Date;
       ended_at: Date | null;
       content: Buffer | null;
+      user_id: string;
     }[]
-  >`select s.id, s.cwd, s.git_remote_norm, s.git_branch, s.diff_stats, p.name as project_name, s.started_at, s.ended_at, t.content
+  >`select s.id, s.user_id, s.cwd, s.git_remote_norm, s.git_branch, s.diff_stats, p.name as project_name, s.started_at, s.ended_at, t.content
     from sessions s left join projects p on p.id = s.project_id left join transcripts t on t.session_id = s.id
     where s.id = ${sessionId}`;
   const s = rows[0];
   if (!s || !s.content) return null;
   const jsonl = zlib.gunzipSync(s.content).toString("utf8");
   const log = condenseTranscript(jsonl);
-  const [tl] = await loadSessionTimelines([sessionId]);
+  const [tl] = await loadSessionTimelines(s.user_id, [sessionId]);
   const activeH = tl ? (tl.activeMs / HOUR).toFixed(2) : "?";
   const attendedH = tl ? (tl.attendedMs / HOUR).toFixed(2) : "?";
   const d = s.diff_stats;
@@ -252,7 +253,7 @@ async function drain() {
 
 async function runServerEstimate(sessionId: string) {
   if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set on the server");
-  const settings = await getSettings();
+  const settings = await sessionOwnerSettings(sessionId);
   const prompt = await buildEstimatePrompt(sessionId);
   if (!prompt) throw new Error("No transcript uploaded for this session yet");
   await markEstimate(sessionId, "running", "server");
@@ -289,7 +290,7 @@ export function parseLocalEstimate(raw: unknown): Estimate {
  * here; local mode leaves a pending row that the machine picks up on its next hook call.
  */
 export async function maybeQueueEstimate(sessionId: string) {
-  const settings = await getSettings();
+  const settings = await sessionOwnerSettings(sessionId);
   if (settings.estimateMode === "off") return;
   const rows = await sql<{ ended: boolean; has_transcript: boolean; status: string | null; edited: boolean | null; stale: boolean }[]>`
     select s.ended_at is not null as ended, t.session_id is not null as has_transcript, e.status, e.edited,

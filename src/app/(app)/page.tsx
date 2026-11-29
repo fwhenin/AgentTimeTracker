@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { DayTimeline, Kpis, MonthBars, ProjectChip, type Lane } from "@/components/charts";
 import { Icon } from "@/components/icons";
@@ -18,16 +19,17 @@ function shiftMonth(month: string, by: number) {
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
   const thisMonth = currentMonth(tz);
   const month = /^\d{4}-\d{2}$/.test(one(sp.month) ?? "") ? (one(sp.month) as string) : thisMonth;
   const { from, to } = monthRange(month);
-  const filter = { from: dayStart(from, tz), to: dayStart(shiftMonth(month, 1) + "-01", tz) };
+  const filter = { userId: uid, from: dayStart(from, tz), to: dayStart(shiftMonth(month, 1) + "-01", tz) };
 
   const byDay = await buildReport(filter, "day");
   const byProject = await buildReport(filter, "project", byDay);
-  const [{ machines }] = await sql<{ machines: number }[]>`select count(*)::int as machines from machines`;
+  const [{ machines }] = await sql<{ machines: number }[]>`select count(*)::int as machines from machines where user_id = ${uid}`;
 
   const today = dayKey(Date.now(), tz);
   const allDays = daysInRange(from, to);
