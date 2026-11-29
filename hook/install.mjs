@@ -31,6 +31,8 @@ const EVENTS = [
   "StopFailure",
   "SessionEnd",
 ];
+// Run synchronously so they aren't lost when Claude Code exits right after them.
+const SYNC_EVENTS = ["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"];
 
 function parseArgs(argv) {
   const out = {};
@@ -75,7 +77,8 @@ function readSettings(file) {
 
 function isOurs(handler) {
   const s = JSON.stringify(handler || {});
-  return s.includes(MARK);
+  // the default folder name, or a custom ATT_HOME's hook path
+  return s.includes(MARK) || s.includes(path.join(DIR, "hook.mjs").replace(/\\/g, "/"));
 }
 
 function stripOurs(settings) {
@@ -173,11 +176,16 @@ async function main() {
   const settings = stripOurs(readSettings(file));
   settings.hooks = settings.hooks || {};
   // Exec form (command + args) runs without a shell, so paths with spaces work the same
-  // on Windows, macOS and Linux. async: the hook never blocks Claude Code.
-  const handler = { type: "command", command: process.execPath, args: [hookPath.replace(/\\/g, "/")], async: true, timeout: 60 };
+  // on Windows, macOS and Linux.
+  // Tool events run async so they never slow Claude Code down. The events that start and
+  // end turns and sessions run synchronously: Claude Code drops async hooks that are still
+  // running when it exits, which lost SessionEnd (and often the last Stop) on /exit. The
+  // hook keeps these quick: one POST with a short timeout, otherwise it queues the event.
+  const handler = { type: "command", command: process.execPath, args: [hookPath.replace(/\\/g, "/")] };
   for (const ev of EVENTS) {
+    const timing = SYNC_EVENTS.includes(ev) ? { timeout: 10 } : { async: true, timeout: 60 };
     settings.hooks[ev] = settings.hooks[ev] || [];
-    settings.hooks[ev].push({ hooks: [{ ...handler }] });
+    settings.hooks[ev].push({ hooks: [{ ...handler, ...timing }] });
   }
   writeSettings(file, settings);
   ok(`Added hooks for ${EVENTS.length} events to ${file}`);
