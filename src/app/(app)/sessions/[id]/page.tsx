@@ -263,7 +263,12 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
                 )}
               </dd>
               <dt>Session ID</dt>
-              <dd className="mono tiny">{s.session_key}</dd>
+              <dd className="mono tiny">
+                {s.session_key}{" "}
+                <Link className="small" style={{ fontFamily: "var(--font-body)" }} href={`/settings/logs?range=all&level=debug&session=${encodeURIComponent(s.session_key)}`}>
+                  Logs
+                </Link>
+              </dd>
             </dl>
             <form
               action={assignSessionAction}

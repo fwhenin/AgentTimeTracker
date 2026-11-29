@@ -5,6 +5,8 @@ import { sql } from "./db";
 import { condenseTranscript } from "./estimate";
 import { getSettings, sessionOwner, sessionOwnerSettings } from "./settings";
 import { anthropicFor } from "./api-keys";
+import { errorInfo, log, withLogContext } from "./log";
+import { sessionLogContext } from "./log-store";
 
 /**
  * Session titles, kept apart from estimates: both run when a session ends, and
@@ -86,12 +88,17 @@ async function drain() {
   try {
     while (queue.length) {
       const id = queue.shift() as string;
-      try {
-        await runServerTitle(id);
-      } catch (e) {
-        console.error("[title] failed", id, e);
-        await markTitle(id, "error", e instanceof Error ? e.message : String(e)).catch(() => {});
-      }
+      const ctx = await sessionLogContext(id).catch(() => ({ sessionId: id }));
+      await withLogContext({ ...ctx, route: "server title" }, async () => {
+        const started = Date.now();
+        try {
+          const r = await runServerTitle(id);
+          log.info("title saved", { source: "server", ms: Date.now() - started, ...r });
+        } catch (e) {
+          log.error("title failed on the server", { source: "server", ms: Date.now() - started, error: errorInfo(e) });
+          await markTitle(id, "error", e instanceof Error ? e.message : String(e)).catch(() => {});
+        }
+      });
     }
   } finally {
     running = false;
@@ -117,6 +124,7 @@ async function runServerTitle(sessionId: string) {
   const parsed = res.parsed_output;
   if (!parsed) throw new Error(`Could not read a title (stop reason: ${res.stop_reason})`);
   await saveTitle(sessionId, parsed.title);
+  return { model: res.model, input_tokens: res.usage?.input_tokens, output_tokens: res.usage?.output_tokens };
 }
 
 /**

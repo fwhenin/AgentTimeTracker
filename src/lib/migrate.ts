@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { sql } from "./db";
+import { log } from "./log";
 
 let done: Promise<void> | null = null;
 
@@ -22,6 +23,6 @@ export async function runMigrations() {
       await tx.unsafe(body);
       await tx`insert into schema_migrations (name) values (${f})`;
     });
-    console.log(`[migrate] applied ${f}`);
+    log.info("database migration applied", { migration: f });
   }
 }

@@ -1,6 +1,7 @@
 import zlib from "node:zlib";
 import { NextResponse } from "next/server";
 import { withKey } from "@/lib/api";
+import { addLogContext, log } from "@/lib/log";
 import { sql } from "@/lib/db";
 import { maybeQueueEstimate } from "@/lib/estimate";
 import { sessionForKey } from "@/lib/ingest";
@@ -14,8 +15,10 @@ const MAX = 64 * 1024 * 1024;
 export async function POST(req: Request) {
   return withKey(req, async (m) => {
     const key = new URL(req.url).searchParams.get("session_id");
+    addLogContext({ claudeSession: key });
     if (!key) return NextResponse.json({ error: "session_id required" }, { status: 400 });
     const id = await sessionForKey(m.machineId, key);
+    addLogContext({ sessionId: id });
     if (!id) return NextResponse.json({ error: "unknown session" }, { status: 404 });
     const buf = Buffer.from(await req.arrayBuffer());
     if (buf.length > MAX) return NextResponse.json({ error: "too large" }, { status: 413 });
@@ -26,6 +29,7 @@ export async function POST(req: Request) {
     }
     await sql`insert into transcripts (session_id, content, bytes) values (${id}, ${buf}, ${buf.length})
       on conflict (session_id) do update set content = excluded.content, bytes = excluded.bytes, uploaded_at = now()`;
+    log.info("transcript uploaded", { transcript_bytes: buf.length });
     await maybeQueueTitle(id);
     await maybeQueueEstimate(id);
     return NextResponse.json({ ok: true });

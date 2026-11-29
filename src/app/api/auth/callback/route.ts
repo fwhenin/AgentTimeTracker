@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import * as oidc from "openid-client";
 import { emailAllowed, oidcConfig, setSessionCookie, upsertUser } from "@/lib/auth";
 import { appUrl } from "@/lib/settings";
+import { errorInfo, log } from "@/lib/log";
 
 export const dynamic = "force-dynamic";
 
@@ -31,14 +32,18 @@ export async function GET(req: NextRequest) {
         /* userinfo is optional */
       }
     }
-    if (!emailAllowed(email)) return NextResponse.redirect(`${appUrl()}/login?error=not_allowed`);
+    if (!emailAllowed(email)) {
+      log.warn("sign-in refused: email not on ALLOWED_EMAILS", { route: "sign-in" });
+      return NextResponse.redirect(`${appUrl()}/login?error=not_allowed`);
+    }
     const uid = await upsertUser(claims.sub, email, name);
+    log.info("signed in", { userId: uid });
     await setSessionCookie({ uid, name, email });
     const res = NextResponse.redirect(`${appUrl()}${flow.next || "/"}`);
     res.cookies.delete({ name: "att_oidc", path: "/api/auth" });
     return res;
   } catch (e) {
-    console.error("[auth] callback failed", e);
+    log.error("sign-in failed", { error: errorInfo(e) });
     return NextResponse.redirect(`${appUrl()}/login?error=callback`);
   }
 }

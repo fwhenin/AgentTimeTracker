@@ -11,6 +11,11 @@ function create() {
   return postgres(url, {
     max: Number(process.env.DATABASE_POOL_MAX ?? 10),
     idle_timeout: 30,
+    // Postgres notices ("already exists, skipping") would break the one-JSON-object-per-line output.
+    onnotice: (n) => {
+      if (process.env.LOG_LEVEL?.toLowerCase() === "debug")
+        process.stdout.write(JSON.stringify({ ts: new Date().toISOString(), level: "debug", msg: "postgres notice", data: { code: n.code, notice: String(n.message).slice(0, 200) } }) + "\n");
+    },
     transform: { undefined: null },
     types: {
       // numeric -> number (estimates are small decimals)

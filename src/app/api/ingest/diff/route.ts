@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withKey } from "@/lib/api";
+import { addLogContext, log } from "@/lib/log";
 import { sql } from "@/lib/db";
 import { sessionForKey } from "@/lib/ingest";
 
@@ -21,8 +22,11 @@ export async function POST(req: Request) {
   return withKey(req, async (m) => {
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "bad payload" }, { status: 400 });
+    addLogContext({ claudeSession: parsed.data.session_id });
     const id = await sessionForKey(m.machineId, parsed.data.session_id);
+    addLogContext({ sessionId: id });
     if (!id) return NextResponse.json({ error: "unknown session" }, { status: 404 });
+    log.info("diff recorded", { files_changed: parsed.data.diff.files_changed, insertions: parsed.data.diff.insertions, deletions: parsed.data.diff.deletions });
     await sql`update sessions set diff_stats = ${sql.json(parsed.data.diff as never)} where id = ${id}`;
     return NextResponse.json({ ok: true });
   });

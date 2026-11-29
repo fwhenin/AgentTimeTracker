@@ -143,6 +143,28 @@ Choose where estimates run in **Settings**:
 
 Under “Who is the developer?” you can change who the estimate is for. Sessions that never send `SessionEnd` (a terminal closed, or a laptop asleep) are closed after 60 minutes of silence and estimated then.
 
+## Logs
+
+The server logs what it does: events arriving from each computer, sessions starting, ending and finding their project,
+transcripts and diffs uploaded, titles and estimates (with how long they took and which model ran them), sign-ins and
+API key changes, and every failed request with the reason. Each line is tagged with the user, the computer, the Claude Code
+session id and a request id, so you can follow one session or one request from start to finish.
+
+Logs never contain prompts, transcripts, file paths, email addresses or keys. Fields with names like those are dropped
+before a line is written, and anything that looks like an Anthropic or machine key inside an error message is replaced
+with `[redacted]`.
+
+- **In the app:** Settings → Logs. Search by message, paste a Claude session id (or its first few characters), or filter
+  by level, computer and time. Each session's page has a Logs link. The first person to sign in sees everyone's lines and
+  the server's own; anyone else sees only lines about their own computers and sessions.
+- **On the host:** `docker compose logs -f app` prints the same lines as JSON, one per line, ready for `jq` or a log shipper.
+  For example `docker compose logs app --no-log-prefix | jq 'select((.claude_session // "") | startswith("8f3c"))'`.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `LOG_LEVEL` | `info` | `debug` adds every ingest request and the events in it; `warn` and `error` keep only problems. |
+| `LOG_RETENTION_DAYS` | `14` | How long the Logs page keeps lines. `0` keeps none in the database. |
+
 ## Development
 
 ```bash
