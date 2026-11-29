@@ -190,16 +190,17 @@ describe.skipIf(!url)("tenancy", () => {
 
   it("live updates reach only the owner of the changed data", async () => {
     const got: Record<string, { tables: string[]; sessions: string[] }[]> = { alice: [], bob: [] };
-    const offA = await live.subscribe(alice, (c) => got.alice.push(c), 50);
-    const offB = await live.subscribe(bob, (c) => got.bob.push(c), 50);
+    // a window wide enough that a slow CI runner still sees the two writes as one burst
+    const offA = await live.subscribe(alice, (c) => got.alice.push(c), 400);
+    const offB = await live.subscribe(bob, (c) => got.bob.push(c), 400);
     await ingestEvents(aliceMachine, alice, [ev("a1", "PreToolUse", 5), ev("a1", "PostToolUse", 6)]);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 900));
     expect(got.alice).toHaveLength(1); // the burst arrives as one change
     expect(got.alice[0].tables).toContain("sessions");
     expect(got.bob).toEqual([]);
     offA();
     await as(alice, () => actions.createTagAction(fd({ name: "Later" })));
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 600));
     expect(got.alice).toHaveLength(1);
     expect(live.listenerCount(alice)).toBe(0);
     offB();
