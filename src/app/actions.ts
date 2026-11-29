@@ -12,6 +12,7 @@ import { ensureMigrated } from "@/lib/migrate";
 import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
 import { HELP_PAGES } from "@/lib/help";
+import { log } from "@/lib/log";
 import { checkAnthropicKey, deleteUserApiKey, looksLikeAnthropicKey, recordKeyCheck, resolveApiKey, saveUserApiKey } from "@/lib/api-keys";
 
 /** Signed-in user's id. Every write below is limited to rows that user owns. */
@@ -59,6 +60,7 @@ export async function createMachineAction(_prev: KeyState, fd: FormData): Promis
   if (!name) return { error: "Give the machine a name, like “Work laptop”." };
   const [m] = await sql<{ id: string }[]>`insert into machines (user_id, name) values (${uid}, ${name.slice(0, 100)}) returning id`;
   const key = await createKey(m.id);
+  log.info("computer added", { userId: uid, machineId: m.id, machineName: name.slice(0, 100) });
   revalidatePath("/settings");
   return { key, machine: name };
 }
@@ -70,6 +72,7 @@ export async function newKeyAction(_prev: KeyState, fd: FormData): Promise<KeySt
   if (!m) return { error: "Machine not found" };
   await sql`update api_keys set revoked_at = now() where machine_id = ${id} and revoked_at is null`;
   const key = await createKey(id);
+  log.info("new machine key made (old keys revoked)", { userId: uid, machineId: id, machineName: m.name });
   revalidatePath("/settings");
   return { key, machine: m.name };
 }
@@ -78,6 +81,7 @@ export async function revokeKeyAction(fd: FormData) {
   const uid = await guard();
   await sql`update api_keys set revoked_at = now() where id = ${str(fd, "keyId")}
     and machine_id in (select id from machines where user_id = ${uid})`;
+  log.info("machine key revoked", { userId: uid });
   revalidatePath("/settings");
 }
 
@@ -92,6 +96,7 @@ export async function deleteMachineAction(fd: FormData) {
   const uid = await guard();
   if (str(fd, "confirm") !== "delete") return;
   await sql`delete from machines where id = ${str(fd, "machineId")} and user_id = ${uid}`;
+  log.info("computer deleted", { userId: uid, machineId: str(fd, "machineId") });
   revalidatePath("/settings");
 }
 
@@ -122,6 +127,7 @@ export async function saveSettingsAction(fd: FormData) {
     uploadTranscripts: fd.get("uploadTranscripts") === "on",
     estimateGuidance: str(fd, "estimateGuidance").slice(0, 2000),
   });
+  log.info("settings saved", { userId: uid, mode: ["server", "local", "off"].includes(mode) ? mode : undefined, idle_cutoff_minutes: cutoff, stale_after_minutes: stale, timezone: validTz });
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
 }
@@ -133,10 +139,17 @@ export async function saveSettingsAction(fd: FormData) {
 export async function saveApiKeyAction(fd: FormData) {
   const uid = await guard();
   const k = str(fd, "apiKey").replace(/\s+/g, "");
-  if (!looksLikeAnthropicKey(k)) redirect("/settings?key=format#api-key");
+  if (!looksLikeAnthropicKey(k)) {
+    log.info("API key not saved: it doesn't look like an Anthropic key", { userId: uid });
+    redirect("/settings?key=format#api-key");
+  }
   const check = await checkAnthropicKey(k);
-  if (check && !check.ok) redirect("/settings?key=rejected#api-key");
+  if (check && !check.ok) {
+    log.warn("API key not saved: Anthropic rejected it", { userId: uid, reason: check.error });
+    redirect("/settings?key=rejected#api-key");
+  }
   await saveUserApiKey(uid, k, check);
+  log.info("API key saved", { userId: uid, checked: !!check });
   revalidatePath("/", "layout");
   redirect(`/settings?key=${check ? "saved" : "unchecked"}#api-key`);
 }
@@ -144,6 +157,7 @@ export async function saveApiKeyAction(fd: FormData) {
 export async function removeApiKeyAction() {
   const uid = await guard();
   await deleteUserApiKey(uid);
+  log.info("API key removed", { userId: uid });
   revalidatePath("/", "layout");
   redirect("/settings?key=removed#api-key");
 }
@@ -154,6 +168,7 @@ export async function checkApiKeyAction() {
   if (!r || r.source !== "user") redirect("/settings#api-key");
   const check = await checkAnthropicKey(r.key);
   if (check) await recordKeyCheck(uid, check.ok ? null : check.error);
+  log.info("API key checked", { userId: uid, result: !check ? "unreachable" : check.ok ? "ok" : "rejected" });
   revalidatePath("/settings");
   redirect(`/settings?key=${!check ? "unreachable" : check.ok ? "ok" : "rejected-stored"}#api-key`);
 }
@@ -255,6 +270,7 @@ export async function deleteRuleAction(fd: FormData) {
 export async function rematchAllAction() {
   const uid = await guard();
   await rematchSessions(uid);
+  log.info("sessions re-matched to projects", { userId: uid });
   revalidatePath("/", "layout");
 }
 
@@ -270,6 +286,7 @@ export async function assignSessionAction(fd: FormData) {
   } else if (projectId) {
     await assignWithRule(uid, sessionId, projectId, kind);
   }
+  log.info("session assigned by hand", { userId: uid, sessionId, project_id: projectId === "__none" ? null : projectId, rule: kind });
   revalidatePath("/", "layout");
 }
 
@@ -311,6 +328,7 @@ export async function reestimateAction(fd: FormData) {
   if (!(await ownsSession(uid, id))) return;
   const settings = await getSettings(uid);
   await sql`update estimates set edited = false where session_id = ${id}`;
+  log.info("re-estimate requested", { userId: uid, sessionId: id, mode: settings.estimateMode });
   if (settings.estimateMode === "server") {
     await markEstimate(id, "pending", "server");
     queueServerEstimate(id);
@@ -325,6 +343,7 @@ export async function generateTitleAction(fd: FormData) {
   const uid = await guard();
   const id = str(fd, "sessionId");
   if (!(await ownsSession(uid, id))) return;
+  log.info("new title requested", { userId: uid, sessionId: id });
   await maybeQueueTitle(id, { force: true });
   revalidatePath(`/sessions/${id}`);
 }

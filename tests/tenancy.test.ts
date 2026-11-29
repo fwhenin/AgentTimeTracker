@@ -443,6 +443,53 @@ describe.skipIf(!url)("tenancy", () => {
     const [b] = await sql<{ hook_version: string | null }[]>`select hook_version from machines where id = ${bobMachine}`;
     expect(b.hook_version).toBeNull();
   });
+  it("logs carry the user, computer and Claude session, never the prompt, and each user sees only their own", async () => {
+    const { startLogStore, stopLogStore, flushLogs, queryLogs, isLogAdmin } = await import("@/lib/log-store");
+    const { log } = await import("@/lib/log");
+    const { POST } = await import("@/app/api/ingest/events/route");
+    const { LATEST_HOOK_VERSION } = await import("@/lib/hook-version");
+    const level = process.env.LOG_LEVEL;
+    process.env.LOG_LEVEL = "info";
+    startLogStore();
+    try {
+      const res = await POST(
+        new Request("http://x/api/ingest/events", {
+          method: "POST",
+          headers: { authorization: `Bearer ${aliceKey}`, "content-type": "application/json", "x-att-hook-version": LATEST_HOOK_VERSION },
+          body: JSON.stringify({ events: [{ ...ev("log-a", "UserPromptSubmit", 30), prompt: "TOP SECRET plan for sk-ant-abcdefghijklmnopqrstuvwxyz" }] }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      log.info("something about bob", { userId: bob, machineId: bobMachine, claudeSession: "bob-sess", apiKey: "sk-ant-nope", count: 3 });
+      log.info("server only line");
+      await flushLogs();
+    } finally {
+      stopLogStore();
+      process.env.LOG_LEVEL = level;
+    }
+    const raw = await sql<{ msg: string; user_id: string | null; claude_session: string | null; machine: string | null; data: unknown }[]>`
+      select msg, user_id, claude_session, machine, data from app_logs`;
+    const started = raw.find((r) => r.msg === "session started" && r.claude_session === "log-a");
+    expect(started).toMatchObject({ user_id: alice, machine: "Alice laptop" });
+    const all = JSON.stringify(raw);
+    expect(all).not.toContain("TOP SECRET");
+    expect(all).not.toContain("sk-ant-");
+    expect(raw.find((r) => r.msg === "something about bob")?.data).toEqual({ count: 3 });
+
+    expect(await isLogAdmin(alice)).toBe(true); // first to sign in runs the server
+    expect(await isLogAdmin(bob)).toBe(false);
+    const bobView = await queryLogs({ uid: bob, admin: false }, { range: "all", level: "debug", user: alice });
+    expect(bobView.rows.map((r) => r.msg)).toEqual(["something about bob"]);
+    const aliceView = await queryLogs({ uid: alice, admin: true }, { range: "all", level: "debug" });
+    expect(aliceView.rows.map((r) => r.msg)).toEqual(expect.arrayContaining(["session started", "something about bob", "server only line"]));
+    const bySession = await queryLogs({ uid: alice, admin: true }, { range: "all", level: "debug", session: "log" });
+    expect(bySession.rows.length).toBeGreaterThan(0);
+    expect(bySession.rows.every((r) => r.claude_session === "log-a")).toBe(true);
+    const system = await queryLogs({ uid: alice, admin: true }, { range: "all", level: "debug", user: "system" });
+    expect(system.rows.every((r) => r.user_id === null)).toBe(true);
+    // Bob never sees the title of Alice's session even through an admin-less join
+    expect(bobView.rows.every((r) => r.session_title === null)).toBe(true);
+  });
 });
 
 describe.skipIf(!url)("upgrading a single-tenant database", () => {

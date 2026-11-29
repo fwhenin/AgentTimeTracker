@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireUid } from "@/lib/auth";
 import { checkApiKeyAction, deleteMachineAction, removeApiKeyAction, renameMachineAction, revokeKeyAction, saveApiKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
@@ -311,6 +312,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </button>
         </div>
       </form>
+
+      <section className="card section" id="logs">
+        <div className="card-head">
+          <h2>Logs</h2>
+          <span className="sub">What the server did with each computer’s events, estimates and sign-ins. Search by Claude session id or filter by computer.</span>
+        </div>
+        <div className="card-pad">
+          <Link className="btn" href="/settings/logs">
+            Open logs
+          </Link>
+        </div>
+      </section>
 
       <section className="card section">
         <div className="card-head">

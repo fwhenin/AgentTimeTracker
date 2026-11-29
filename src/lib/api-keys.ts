@@ -2,6 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { sql } from "./db";
 import { ensureMigrated } from "./migrate";
 import { decryptSecret, encryptSecret, keyHint } from "./secrets";
+import { log } from "./log";
 
 /**
  * Which Anthropic key a user's server-side estimates and titles use.
@@ -68,7 +69,11 @@ export async function resolveApiKey(userId: string | null): Promise<{ key: strin
 
 export async function anthropicFor(userId: string | null): Promise<Anthropic> {
   const r = await resolveApiKey(userId);
-  if (!r) throw new Error("No Anthropic API key: add yours in Settings, or switch estimates to run on your computer");
+  if (!r) {
+    log.warn("no Anthropic API key for this user", { userId });
+    throw new Error("No Anthropic API key: add yours in Settings, or switch estimates to run on your computer");
+  }
+  log.debug("using an Anthropic API key", { userId, key_source: r.source });
   return new Anthropic({ apiKey: r.key });
 }
 

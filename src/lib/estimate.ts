@@ -4,6 +4,8 @@ import { z } from "zod";
 import { sql } from "./db";
 import { getSettings, sessionOwner, sessionOwnerSettings } from "./settings";
 import { anthropicFor } from "./api-keys";
+import { errorInfo, log, withLogContext } from "./log";
+import { sessionLogContext } from "./log-store";
 import { HOUR } from "./time";
 import { loadSessionTimelines } from "./metrics";
 
@@ -240,12 +242,18 @@ async function drain() {
   try {
     while (queue.length) {
       const id = queue.shift() as string;
-      try {
-        await runServerEstimate(id);
-      } catch (e) {
-        console.error("[estimate] failed", id, e);
-        await markEstimate(id, "error", "server", e instanceof Error ? e.message : String(e)).catch(() => {});
-      }
+      const ctx = await sessionLogContext(id).catch(() => ({ sessionId: id }));
+      await withLogContext({ ...ctx, route: "server estimate" }, async () => {
+        const started = Date.now();
+        log.info("estimate started on the server", { source: "server" });
+        try {
+          const r = await runServerEstimate(id);
+          log.info("estimate saved", { source: "server", ms: Date.now() - started, ...r });
+        } catch (e) {
+          log.error("estimate failed on the server", { source: "server", ms: Date.now() - started, error: errorInfo(e) });
+          await markEstimate(id, "error", "server", e instanceof Error ? e.message : String(e)).catch(() => {});
+        }
+      });
     }
   } finally {
     running = false;
@@ -273,6 +281,7 @@ async function runServerEstimate(sessionId: string) {
   const parsed = res.parsed_output;
   if (!parsed) throw new Error(`Could not parse the estimate (stop reason: ${res.stop_reason})`);
   await saveEstimate(sessionId, parsed, "server", res.model);
+  return { model: res.model, hours: parsed.hours, input_tokens: res.usage?.input_tokens, output_tokens: res.usage?.output_tokens };
 }
 
 /** Parse an estimate that a machine produced with Claude Code (local mode). */
@@ -303,6 +312,7 @@ export async function maybeQueueEstimate(sessionId: string) {
   if (r.status === "running") return;
   if (r.status === "done" && !r.stale) return;
   if (r.status === "error" && !r.stale) return;
+  log.debug("estimate queued", { sessionId, mode: settings.estimateMode });
   if (settings.estimateMode === "server") queueServerEstimate(sessionId);
   else await markEstimate(sessionId, "pending", "local");
 }

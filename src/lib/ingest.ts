@@ -8,6 +8,7 @@ import { loadRules } from "./projects";
 import { appUrl, getSettings } from "./settings";
 import { LATEST_HOOK_VERSION, hookOutdated } from "./hook-version";
 import { commandFor, updateCommands } from "./commands";
+import { log } from "./log";
 
 export const HookEvent = z.object({
   session_id: z.string().min(1).max(200),
@@ -63,7 +64,7 @@ export async function ingestEvents(
     const isEnd = e.event === "SessionEnd";
     const isRestart = e.event === "SessionStart" || isPrompt;
 
-    const [row] = await db<{ id: string; project_id: string | null; assignment: string }[]>`
+    const [row] = await db<{ id: string; project_id: string | null; assignment: string; inserted: boolean }[]>`
       insert into sessions (user_id, machine_id, session_key, cwd, git_remote, git_remote_norm, git_branch, git_head_start,
         started_at, last_event_at, title, model, prompt_count, tool_count, ended_at, end_reason)
       values (${userId}, ${machineId}, ${e.session_id}, ${e.cwd ?? null}, ${remote}, ${remoteNorm}, ${e.git?.branch ?? null}, ${e.git?.head ?? null},
@@ -89,7 +90,10 @@ export async function ingestEvents(
         end_reason = case when ${isEnd} then excluded.end_reason
           when ${isRestart} and sessions.ended_at is not null and excluded.last_event_at > sessions.ended_at then null
           else sessions.end_reason end
-      returning id, project_id, assignment`;
+      returning id, project_id, assignment, (xmax = 0) as inserted`;
+    if (row.inserted)
+      log.info("session started", { claudeSession: e.session_id, sessionId: row.id, event: e.event, source: e.source, model: e.model });
+    if (isEnd) log.info("session ended", { claudeSession: e.session_id, sessionId: row.id, reason: e.reason });
 
     const data: Record<string, unknown> = {};
     if (e.source) data.source = e.source;
@@ -116,7 +120,10 @@ export async function ingestEvents(
       select id, machine_id, cwd, git_remote_norm from sessions where id = any(${[...newOrMoved]}::uuid[]) and assignment <> 'manual'`;
     for (const s of rows) {
       const rule = matchRule(rules, { machineId: s.machine_id, cwd: s.cwd, gitRemoteNorm: s.git_remote_norm });
-      if (rule) await db`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
+      if (rule) {
+        await db`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
+        log.info("session matched to a project", { sessionId: s.id, project_id: rule.projectId, rule: rule.kind });
+      } else log.debug("session matched no project rule", { sessionId: s.id, has_remote: !!s.git_remote_norm });
     }
   }
   if (opts.queueEstimates !== false)
@@ -130,8 +137,13 @@ export async function ingestEvents(
 /** What the hook needs to know after each call. */
 /** Only the hook's own events route calls this, so installer and import requests don't count. */
 export async function recordHookVersion(machineId: string, version: string | null) {
-  await sql`update machines set hook_version = ${version}, hook_version_at = now()
-    where id = ${machineId} and (hook_version is distinct from ${version} or hook_version_at is null or hook_version_at < now() - interval '1 hour')`;
+  const [row] = await sql<{ previous: string | null; seen: boolean }[]>`
+    with prev as (select hook_version, hook_version_at from machines where id = ${machineId})
+    update machines set hook_version = ${version}, hook_version_at = now()
+    where id = ${machineId} and (hook_version is distinct from ${version} or hook_version_at is null or hook_version_at < now() - interval '1 hour')
+    returning (select hook_version from prev) as previous, (select hook_version_at is not null from prev) as seen`;
+  if (row && (row.previous !== version || !row.seen))
+    log.info("hook version changed", { from: row.seen ? (row.previous ?? "none") : "unknown", to: version ?? "none", outdated: hookOutdated(version) });
 }
 
 /** What the hook needs to tell the person when it is out of date (it prints this when a session starts). */
@@ -191,12 +203,13 @@ export async function sweepStaleSessions() {
   let closed = 0;
   for (const { user_id } of owners) {
     const settings = await getSettings(user_id);
-    const rows = await sql<{ id: string }[]>`
+    const rows = await sql<{ id: string; session_key: string; machine_id: string }[]>`
       update sessions set ended_at = last_event_at, end_reason = 'inactive'
       where ended_at is null and user_id is not distinct from ${user_id}
         and last_event_at < now() - make_interval(mins => ${settings.staleAfterMinutes})
-      returning id`;
+      returning id, session_key, machine_id`;
     for (const r of rows) {
+      log.info("session closed after going quiet", { userId: user_id, machineId: r.machine_id, claudeSession: r.session_key, sessionId: r.id, after_minutes: settings.staleAfterMinutes });
       await maybeQueueTitle(r.id);
       await maybeQueueEstimate(r.id);
     }
