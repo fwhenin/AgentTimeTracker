@@ -186,3 +186,9 @@ Layout:
 - There are no shared workspaces or admin roles: each user only sees their own data.
 - The transcript format is internal to Claude Code, so it is parsed defensively. If a future version changes it, estimates may lose detail, but time tracking doesn't depend on it.
 - Agent time counts a turn up to `Stop`. Background subagents that outlive the turn aren't counted separately.
+
+## License
+
+Copyright (C) 2026 Freddy Henin.
+
+Agent Time Tracker is free software under the [GNU Affero General Public License v3.0](LICENSE). If you run a modified version as a network service, you must offer its users the source of your version.
