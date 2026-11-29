@@ -8,7 +8,9 @@
 // machine for the developer-time estimate.
 //
 // No dependencies; Node 18+. Works on Windows, macOS and Linux.
-// It never writes to stdout or stderr and always exits 0, so it cannot disturb Claude Code.
+// It always exits 0 and never writes to stderr, so it cannot disturb Claude Code. The only
+// thing it ever prints is, on SessionStart, a one-line notice (as hook JSON) when the server
+// says this hook is out of date.
 
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -17,7 +19,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.1.2";
+const VERSION = "0.2.0";
 const DIR = process.env.ATT_HOME || path.join(os.homedir(), ".agent-time-tracker");
 const STATE = path.join(DIR, "state");
 const SPOOL = path.join(DIR, "spool.jsonl");
@@ -59,7 +61,7 @@ function config() {
 }
 
 async function api(cfg, method, route, body, { timeoutMs = 8000, raw = false } = {}) {
-  const headers = { authorization: `Bearer ${cfg.key}`, "user-agent": `agent-time-tracker-hook/${VERSION}` };
+  const headers = { authorization: `Bearer ${cfg.key}`, "user-agent": `agent-time-tracker-hook/${VERSION}`, "x-att-hook-version": VERSION };
   let payload;
   if (body !== undefined) {
     if (raw) {
@@ -250,6 +252,21 @@ async function hookMain() {
   saveSessionState(id, st);
   if (tasks.length) spawnWorker({ tasks, model: c.localModel || null });
   if (name === "SessionEnd") cleanupState();
+  // Out of date: tell the person once per session. systemMessage is shown to them, not the model.
+  if (name === "SessionStart" && res && res.config && res.config.hookUpdate && res.config.hookUpdate.message) {
+    await writeStdout(JSON.stringify({ systemMessage: String(res.config.hookUpdate.message).slice(0, 1000) }) + "\n");
+  }
+}
+
+function writeStdout(text) {
+  // wait for the write: on Windows, stdout to a pipe is asynchronous and exit would cut it off
+  return new Promise((resolve) => {
+    try {
+      process.stdout.write(text, () => resolve());
+    } catch {
+      resolve();
+    }
+  });
 }
 
 // ---------------- worker mode ----------------

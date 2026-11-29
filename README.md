@@ -96,6 +96,8 @@ To update the hook later, run the installer with `--update` instead of `--key` (
 curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --update
 ```
 
+**Out-of-date warnings.** The hook sends its version with every event, and the server remembers it for each computer. When a computer used in the last 30 days runs an older hook than the server ships, or sent no version at all, a banner at the top of every page names it, and Settings shows each computer's hook version with the update command. From hook 0.2.0 on, Claude Code shows the warning too: when a session starts, the hook prints a notice with the right update command for that computer (as the hook's `systemMessage`, which Claude Code shows to you, not the model). Hooks older than 0.2.0 can't print it, so for those the web banner is the reminder.
+
 ### Importing past sessions
 
 Sessions from before the hook was installed can be added from the transcripts Claude Code keeps in `~/.claude/projects` (Settings shows the command):
