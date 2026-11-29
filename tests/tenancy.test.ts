@@ -37,6 +37,7 @@ const { lookups } = await import("@/lib/lookups");
 const { getSettings, saveSettings } = await import("@/lib/settings");
 const { rematchSessions } = await import("@/lib/projects");
 const actions = await import("@/app/actions");
+const live = await import("@/lib/live");
 
 function fd(v: Record<string, string | string[]>) {
   const f = new FormData();
@@ -185,6 +186,23 @@ describe.skipIf(!url)("tenancy", () => {
     expect((await getSettings(bob)).timezone).not.toBe("Europe/Paris");
     expect((await hookConfig(aliceMachine, alice)).uploadTranscripts).toBe(false);
     expect((await hookConfig(bobMachine, bob)).uploadTranscripts).toBe(true);
+  });
+
+  it("live updates reach only the owner of the changed data", async () => {
+    const got: Record<string, { tables: string[]; sessions: string[] }[]> = { alice: [], bob: [] };
+    const offA = await live.subscribe(alice, (c) => got.alice.push(c), 50);
+    const offB = await live.subscribe(bob, (c) => got.bob.push(c), 50);
+    await ingestEvents(aliceMachine, alice, [ev("a1", "PreToolUse", 5), ev("a1", "PostToolUse", 6)]);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(got.alice).toHaveLength(1); // the burst arrives as one change
+    expect(got.alice[0].tables).toContain("sessions");
+    expect(got.bob).toEqual([]);
+    offA();
+    await as(alice, () => actions.createTagAction(fd({ name: "Later" })));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(got.alice).toHaveLength(1);
+    expect(live.listenerCount(alice)).toBe(0);
+    offB();
   });
 
   it("presets are per user", async () => {
