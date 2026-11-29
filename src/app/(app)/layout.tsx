@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { BrandMark } from "@/components/icons";
-import { SideNav, TabBar } from "@/components/nav";
+import { SideNav, SidebarToggle, TabBar } from "@/components/nav";
 import { LiveUpdates } from "@/components/live";
-import { ThemeToggle } from "@/components/theme";
+import { UserMenu } from "@/components/theme";
 import { currentUser } from "@/lib/auth";
+import { cookies } from "next/headers";
 import { sql } from "@/lib/db";
 import { ensureMigrated } from "@/lib/migrate";
 import { authDisabled } from "@/lib/session-token";
@@ -19,8 +20,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         coalesce(bool_or(ended_at is null), false) as running
       from sessions where user_id = ${user.uid}`
     : [{ n: 0, running: false }];
+  const collapsed = (await cookies()).get("att_nav")?.value === "collapsed";
+  const name = user?.name || user?.email || "Signed in";
   return (
-    <div className="shell">
+    <div className={collapsed ? "shell nav-collapsed" : "shell"}>
       <aside className="sidebar">
         <Link href="/" className="brand">
           <BrandMark className="brand-mark" />
@@ -33,15 +36,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <SideNav unassigned={n} />
         <div className="sidebar-foot">
           <LiveUpdates running={running} />
-          <ThemeToggle />
-          <div className="who">
-            <span className="truncate">{user?.name || user?.email || "Signed in"}</span>
-            {!authDisabled() && (
-              <form action="/api/auth/logout" method="post">
-                <button className="btn ghost sm" type="submit">Sign out</button>
-              </form>
-            )}
-          </div>
+          <UserMenu name={name} signOut={!authDisabled()} />
+          <SidebarToggle collapsed={collapsed} />
         </div>
       </aside>
       <div>
@@ -51,7 +47,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             <span className="brand-name">Agent Time <em>Tracker</em></span>
           </Link>
           <div className="topbar-end">
-            <ThemeToggle />
+            <UserMenu name={name} signOut={!authDisabled()} placement="down" />
           </div>
         </header>
         <main className="main">{children}</main>

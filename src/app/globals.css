@@ -1449,3 +1449,142 @@ details.disclose[open] summary::before {
   justify-self: start;
   align-self: center;
 }
+
+/* ---------- user menu ---------- */
+.user-menu > summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13.5px;
+  color: var(--ink-2);
+}
+.user-menu > summary:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  flex: none;
+  display: grid;
+  place-items: center;
+  background: var(--surface-3);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+.user-menu .menu-panel {
+  width: 220px;
+  gap: 8px;
+  padding: 10px;
+}
+.user-menu.up .menu-panel {
+  top: auto;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: auto;
+}
+.user-menu .seg {
+  align-self: flex-start;
+}
+.menu-sep {
+  border-top: 1px solid var(--rule);
+  padding-top: 6px;
+}
+.topbar .user-menu .user-name {
+  display: none;
+}
+.topbar .user-menu > summary {
+  padding: 2px;
+}
+
+/* ---------- collapsible sidebar ---------- */
+.shell {
+  transition: grid-template-columns 0.18s ease;
+}
+.sidebar-toggle {
+  appearance: none;
+  align-self: flex-start;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 4px;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-3);
+  cursor: pointer;
+}
+.sidebar-toggle:hover {
+  background: var(--surface-2);
+  color: var(--ink);
+}
+.sidebar-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+.sidebar-toggle .when-collapsed,
+.nav-collapsed .sidebar-toggle .when-open {
+  display: none;
+}
+.nav-collapsed .sidebar-toggle .when-collapsed {
+  display: block;
+}
+.sidebar-foot .live-status {
+  padding: 0 8px;
+}
+.shell.nav-collapsed {
+  grid-template-columns: 68px 1fr;
+}
+.nav-collapsed .sidebar {
+  padding-left: 10px;
+  padding-right: 10px;
+  align-items: center;
+}
+.nav-collapsed .brand {
+  padding: 0;
+}
+.nav-collapsed .brand-name,
+.nav-collapsed .nav-label,
+.nav-collapsed .user-name {
+  display: none;
+}
+.nav-collapsed .nav a {
+  position: relative;
+  justify-content: center;
+  padding: 9px;
+}
+.nav-collapsed .nav .badge {
+  position: absolute;
+  top: 1px;
+  right: -2px;
+  margin: 0;
+  min-width: 0;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 15px;
+}
+.nav-collapsed .sidebar-foot {
+  align-items: center;
+  padding: 0;
+}
+.nav-collapsed .live-status {
+  font-size: 0;
+  gap: 0;
+}
+.nav-collapsed .live-status::before {
+  width: 8px;
+  height: 8px;
+}
+.nav-collapsed .user-menu > summary {
+  padding: 4px;
+}
+.nav-collapsed .sidebar-toggle {
+  align-self: center;
+  margin: 0;
+}
