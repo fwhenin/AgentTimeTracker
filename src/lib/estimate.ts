@@ -1,9 +1,9 @@
 import zlib from "node:zlib";
-import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { sql } from "./db";
-import { sessionOwnerSettings } from "./settings";
+import { getSettings, sessionOwner, sessionOwnerSettings } from "./settings";
+import { anthropicFor } from "./api-keys";
 import { HOUR } from "./time";
 import { loadSessionTimelines } from "./metrics";
 
@@ -253,12 +253,12 @@ async function drain() {
 }
 
 async function runServerEstimate(sessionId: string) {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set on the server");
-  const settings = await sessionOwnerSettings(sessionId);
+  const owner = await sessionOwner(sessionId);
+  const client = await anthropicFor(owner);
+  const settings = await getSettings(owner);
   const prompt = await buildEstimatePrompt(sessionId);
   if (!prompt) throw new Error("No transcript uploaded for this session yet");
   await markEstimate(sessionId, "running", "server");
-  const client = new Anthropic();
   const model = settings.estimateModel || "claude-opus-5-5";
   const res = await client.beta.messages.parse({
     model,

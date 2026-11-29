@@ -9,8 +9,9 @@ import type { DiffStats } from "@/lib/estimate";
 import { fmtDate, fmtTime, hm, ratio } from "@/lib/format";
 import { lookups } from "@/lib/lookups";
 import { timelinesFor } from "@/lib/metrics";
-import { getSettings, serverKeyConfigured } from "@/lib/settings";
+import { getSettings } from "@/lib/settings";
 import { dayKey } from "@/lib/time";
+import { keyStatus } from "@/lib/api-keys";
 import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
@@ -89,11 +90,14 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
   const { projects } = await lookups(uid);
   const day = dayKey(s.started_at.getTime(), tz);
   const cutoff = s.idle_cutoff_minutes ?? settings.idleCutoffMinutes;
+  const keys = await keyStatus(uid);
   const modeNote =
     settings.estimateMode === "server"
-      ? serverKeyConfigured()
-        ? "Estimates run on the server with your Anthropic API key."
-        : "Server estimates are selected but ANTHROPIC_API_KEY is not set."
+      ? keys.source === "user"
+        ? `Estimates run on the server with your Anthropic API key (…${keys.hint}).`
+        : keys.source === "shared"
+          ? "Estimates run on the server with the app's shared Anthropic API key."
+          : "Server estimates are selected, but there's no Anthropic API key to use. Add yours in Settings."
       : settings.estimateMode === "local"
         ? `Estimates run through Claude Code on ${s.machine_name} the next time it starts or ends a session.`
         : "Estimates are turned off in Settings.";

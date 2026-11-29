@@ -1,12 +1,13 @@
 import { requireUid } from "@/lib/auth";
-import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
+import { checkApiKeyAction, deleteMachineAction, removeApiKeyAction, renameMachineAction, revokeKeyAction, saveApiKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
 import { ImportSnippet, NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
 import { sql } from "@/lib/db";
 import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import type { SP } from "@/lib/filters";
 import { relTime } from "@/lib/format";
-import { appUrl, getSettings, serverKeyConfigured } from "@/lib/settings";
+import { appUrl, getSettings } from "@/lib/settings";
+import { keyStatus } from "@/lib/api-keys";
 import { HelpButton, ResetIntrosButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
@@ -26,7 +27,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
     left join lateral (select * from api_keys k where k.machine_id = m.id and k.revoked_at is null order by created_at desc limit 1) k on true
     where m.user_id = ${uid}
     order by m.created_at`;
-  const hasKey = serverKeyConfigured();
+  const keys = await keyStatus(uid);
+  const keyMsg: Record<string, { tone: "green" | "red" | "neutral"; text: string }> = {
+    saved: { tone: "green", text: "Key saved. Anthropic accepted it." },
+    unchecked: { tone: "neutral", text: "Key saved. Anthropic couldn't be reached to check it, so the first estimate will tell." },
+    format: { tone: "red", text: "That doesn't look like an Anthropic API key. They start with sk-ant-." },
+    rejected: { tone: "red", text: "Anthropic rejected that key, so it wasn't saved." },
+    "rejected-stored": { tone: "red", text: "Anthropic rejected your saved key. Replace it below." },
+    ok: { tone: "green", text: "Your key works." },
+    unreachable: { tone: "neutral", text: "Anthropic couldn't be reached. Try again in a minute." },
+    removed: { tone: "neutral", text: "Your key was removed." },
+  };
+  const km = typeof sp.key === "string" ? keyMsg[sp.key] : undefined;
 
   return (
     <>
@@ -138,6 +150,61 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </div>
       </section>
 
+      <section className="card section" id="api-key">
+        <div className="card-head">
+          <div>
+            <h2>Your Anthropic API key</h2>
+            <div className="sub">Used only for your own sessions when estimates and titles run on this server.</div>
+          </div>
+          {keys.source === "user" && <span className="badge green">Saved</span>}
+        </div>
+        <div className="card-pad stack">
+          {km && <div className={`callout ${km.tone === "neutral" ? "" : km.tone}`}>{km.text}</div>}
+          {keys.source === "user" ? (
+            <div className="spread">
+              <div>
+                <div className="mono">sk-ant-…{keys.hint}</div>
+                <div className="hint">
+                  Added {relTime(keys.updatedAt)}
+                  {keys.checkedAt && (keys.checkError ? ` · last check failed: ${keys.checkError}` : ` · checked ${relTime(keys.checkedAt)}`)}
+                </div>
+              </div>
+              <div className="row">
+                <form action={checkApiKeyAction}>
+                  <button className="btn sm" type="submit">
+                    Check it
+                  </button>
+                </form>
+                <form action={removeApiKeyAction}>
+                  <button className="btn ghost sm" type="submit">
+                    Remove
+                  </button>
+                </form>
+              </div>
+            </div>
+          ) : (
+            <p className="hint" style={{ margin: 0 }}>
+              {keys.sharedAvailable
+                ? "You have no key of your own, so the app's shared key is used for your sessions. Add yours to have them billed to your own account."
+                : "Add a key to run estimates and titles on this server. Without one, choose “On each computer” below to use your Claude subscription instead."}
+            </p>
+          )}
+          <form action={saveApiKeyAction} className="row" style={{ alignItems: "end" }}>
+            <label className="field" style={{ flex: 1, minWidth: 220 }}>
+              <span>{keys.source === "user" ? "Replace with a new key" : "API key"}</span>
+              <input type="password" name="apiKey" placeholder="sk-ant-…" autoComplete="off" spellCheck={false} required className="mono" />
+            </label>
+            <button className="btn primary" type="submit">
+              Save key
+            </button>
+          </form>
+          <p className="hint" style={{ margin: 0 }}>
+            The key is checked with Anthropic, then stored encrypted. It is never shown again or sent to your browser, only its last four characters. Other
+            users can&apos;t see or use it. Create one in the Anthropic Console under API keys.
+          </p>
+        </div>
+      </section>
+
       <form action={saveSettingsAction} className="stack section">
         <section className="card">
           <div className="card-head">
@@ -151,8 +218,17 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                   <input type="radio" name="estimateMode" value="server" defaultChecked={settings.estimateMode === "server"} />
                   <span>
                     <strong>On this server</strong> with an Anthropic API key.{" "}
-                    {hasKey ? <span className="badge green">key found</span> : <span className="badge red">ANTHROPIC_API_KEY not set</span>}
-                    <div className="hint">Runs as soon as a session ends. Billed to the API key.</div>
+                    {keys.source === "user" ? (
+                      <span className="badge green">your key …{keys.hint}</span>
+                    ) : keys.source === "shared" ? (
+                      <span className="badge neutral">app&apos;s shared key</span>
+                    ) : (
+                      <span className="badge red">no key yet</span>
+                    )}
+                    <div className="hint">
+                      Runs as soon as a session ends. Billed to {keys.source === "shared" ? "the app's shared key" : "your key"}.{" "}
+                      <a href="#api-key">Manage your key</a>
+                    </div>
                   </span>
                 </label>
                 <label className="check" style={{ alignItems: "flex-start" }}>

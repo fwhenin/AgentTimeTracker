@@ -372,6 +372,45 @@ describe.skipIf(!url)("tenancy", () => {
     const csv = toCsv(sess, rep);
     expect(csv.split("\r\n")[0]).toBe("Started,Project,Session,Attended h,Agent h,Agent ÷ att.,Dev-equiv. h");
   });
+  it("each user's API key is theirs alone: encrypted, never shared, used only for their sessions", async () => {
+    const keys = await import("@/lib/api-keys");
+    const aliceKey = "sk-ant-api03-alice" + "a".repeat(30) + "AL1C";
+    await keys.saveUserApiKey(alice, aliceKey, null);
+    const [row] = await sql<{ ciphertext: string; hint: string }[]>`select ciphertext, hint from user_api_keys where user_id = ${alice}`;
+    expect(row.ciphertext).not.toContain("alice");
+    expect(row.hint).toBe("AL1C");
+    expect(await keys.resolveApiKey(alice)).toEqual({ key: aliceKey, source: "user" });
+    expect(await keys.resolveApiKey(bob)).toBeNull(); // no shared key in tests, and never Alice's
+    const status = await keys.keyStatus(alice);
+    expect(status).toMatchObject({ source: "user", hint: "AL1C" });
+    expect(JSON.stringify(status)).not.toContain(aliceKey);
+
+    // a ciphertext copied onto Bob's row doesn't decrypt for Bob
+    await sql`insert into user_api_keys (user_id, ciphertext, hint) values (${bob}, ${row.ciphertext}, 'AL1C')`;
+    await expect(keys.resolveApiKey(bob)).rejects.toThrow();
+    await keys.deleteUserApiKey(bob);
+
+    // the shared key covers Bob only when the operator allows it
+    process.env.ANTHROPIC_API_KEY = "sk-ant-api03-shared" + "s".repeat(30);
+    process.env.ANTHROPIC_SHARED_KEY_USERS = "alice@example.com";
+    expect(await keys.resolveApiKey(bob)).toBeNull();
+    process.env.ANTHROPIC_SHARED_KEY_USERS = "*";
+    expect((await keys.resolveApiKey(bob))?.source).toBe("shared");
+    expect((await keys.resolveApiKey(alice))?.source).toBe("user"); // own key wins
+    process.env.ANTHROPIC_API_KEY = "";
+    delete process.env.ANTHROPIC_SHARED_KEY_USERS;
+
+    // a server estimate for Bob's session with no key fails with a clear message, not Alice's key
+    const [b1] = await querySessions({ userId: bob, ...ALL });
+    await expect(keys.anthropicFor(bob)).rejects.toThrow(/add yours in Settings/);
+    expect(b1).toBeTruthy();
+
+    // the save action rejects things that aren't keys, and removing works
+    await as(alice, () => actions.saveApiKeyAction(fd({ apiKey: "not a key" })));
+    expect((await keys.resolveApiKey(alice))?.key).toBe(aliceKey);
+    await as(alice, () => actions.removeApiKeyAction());
+    expect(await keys.resolveApiKey(alice)).toBeNull();
+  });
 });
 
 describe.skipIf(!url)("upgrading a single-tenant database", () => {
