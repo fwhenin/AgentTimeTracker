@@ -1,0 +1,31 @@
+services:
+  app:
+    build: .
+    # image: ghcr.io/fwhenin/agent-time-tracker:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://att:${POSTGRES_PASSWORD:-att}@db:5432/att
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: att
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-att}
+      POSTGRES_DB: att
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U att -d att"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:

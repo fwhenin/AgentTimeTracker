@@ -1,0 +1,220 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { addRuleAction, archiveProjectAction, deleteProjectAction, deleteRuleAction, updateProjectAction } from "@/app/actions";
+import { Kpis } from "@/components/charts";
+import { SwatchPicker, TagPicker } from "@/components/pickers";
+import { sql } from "@/lib/db";
+import { currentMonth, type SP } from "@/lib/filters";
+import { fmtDate, hm } from "@/lib/format";
+import { lookups } from "@/lib/lookups";
+import { buildReport } from "@/lib/metrics";
+import { getSettings } from "@/lib/settings";
+import { dayStart, monthRange } from "@/lib/time";
+
+export const dynamic = "force-dynamic";
+
+export default async function ProjectPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
+  const { id } = await params;
+  const sp = await searchParams;
+  if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
+  const settings = await getSettings();
+  const tz = settings.timezone;
+  const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; archived_at: Date | null }[]>`
+    select id, name, color, idle_cutoff_minutes, notes, archived_at from projects where id = ${id}`;
+  if (!p) notFound();
+  const { tags, machines, projects } = await lookups();
+  const me = projects.find((x) => x.id === id);
+  const rules = await sql<{ id: string; kind: string; pattern: string; machine_id: string | null; machine_name: string | null }[]>`
+    select r.id, r.kind, r.pattern, r.machine_id, m.name as machine_name from project_rules r
+    left join machines m on m.id = r.machine_id where r.project_id = ${id} order by r.kind desc, r.pattern`;
+  const { from, to } = monthRange(currentMonth(tz));
+  const rep = await buildReport({ from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000, projectIds: [id] }, "session");
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">
+            <Link href="/projects">Projects</Link>
+          </div>
+          <h1>
+            <span className="chip" style={{ ["--swatch" as string]: `var(--sw-${p.color})`, border: 0, background: "none", padding: 0, marginRight: 8 }}>
+              <span className="sw" style={{ width: 14, height: 14, borderRadius: 4 }} />
+            </span>
+            {p.name}
+          </h1>
+          {sp.saved && <p className="toast">Saved.</p>}
+        </div>
+        <div className="row">
+          <form action={archiveProjectAction}>
+            <input type="hidden" name="projectId" value={id} />
+            {p.archived_at && <input type="hidden" name="restore" value="1" />}
+            <button className="btn" type="submit">
+              {p.archived_at ? "Restore" : "Archive"}
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <Kpis {...rep.totals} />
+
+      <div className="grid-2 section">
+        <section className="card">
+          <div className="card-head">
+            <h2>Matching rules</h2>
+          </div>
+          <div className="card-pad stack">
+            <p className="hint" style={{ margin: 0 }}>
+              Sessions match a git repository first (same repo on any machine), then a folder on a specific machine. Use <code>*</code> in a
+              repository rule to match a whole organisation, like <code>github.com/stack-org/*</code>.
+            </p>
+            {rules.length > 0 ? (
+              <ul className="tasks">
+                {rules.map((r) => (
+                  <li key={r.id}>
+                    <div style={{ minWidth: 0 }}>
+                      <div className="mono truncate">{r.pattern}</div>
+                      <div className="sub">{r.kind === "remote" ? "Git repository, any machine" : `Folder on ${r.machine_name ?? "any machine"}`}</div>
+                    </div>
+                    <form action={deleteRuleAction}>
+                      <input type="hidden" name="ruleId" value={r.id} />
+                      <button className="btn ghost sm danger" type="submit">
+                        Remove
+                      </button>
+                    </form>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="callout small">No rules yet, so nothing is matched automatically.</div>
+            )}
+            <form action={addRuleAction} className="form-grid" style={{ borderTop: "1px solid var(--rule)", paddingTop: 14 }}>
+              <input type="hidden" name="projectId" value={id} />
+              <label className="field">
+                <span>Match by</span>
+                <select name="kind" defaultValue="remote">
+                  <option value="remote">Git repository</option>
+                  <option value="path">Folder</option>
+                </select>
+              </label>
+              <label className="field" style={{ gridColumn: "span 2" }}>
+                <span>Repository URL or folder path</span>
+                <input type="text" name="pattern" required placeholder="git@github.com:stack/app.git or C:\\Work\\Stack" />
+              </label>
+              <label className="field">
+                <span>Machine (folders only)</span>
+                <select name="machineId" defaultValue="">
+                  <option value="">Any machine</option>
+                  {machines.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div>
+                <button className="btn" type="submit">
+                  Add rule
+                </button>
+              </div>
+            </form>
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Settings</h2>
+          </div>
+          <form action={updateProjectAction} className="card-pad stack">
+            <input type="hidden" name="projectId" value={id} />
+            <label className="field">
+              <span>Name</span>
+              <input type="text" name="name" defaultValue={p.name} required />
+            </label>
+            <div className="field">
+              <span className="label">Colour</span>
+              <SwatchPicker value={p.color} />
+            </div>
+            <div className="field">
+              <span className="label">Tags</span>
+              <TagPicker tags={tags} selected={me?.tag_ids ?? []} />
+            </div>
+            <label className="field">
+              <span>Idle cutoff (minutes)</span>
+              <input type="number" name="idleCutoffMinutes" min={1} max={480} defaultValue={p.idle_cutoff_minutes ?? ""} placeholder={`Default: ${settings.idleCutoffMinutes}`} />
+              <span className="hint">Gaps longer than this with no prompt or agent activity don’t count as attended time. Leave empty to use the default.</span>
+            </label>
+            <label className="field">
+              <span>Notes</span>
+              <textarea name="notes" rows={3} defaultValue={p.notes ?? ""} />
+            </label>
+            <div>
+              <button className="btn primary" type="submit">
+                Save
+              </button>
+            </div>
+          </form>
+        </section>
+      </div>
+
+      <section className="section card">
+        <div className="card-head">
+          <h2>This month’s sessions</h2>
+          <Link className="btn sm" href={`/sessions?project=${id}`}>
+            All sessions
+          </Link>
+        </div>
+        {rep.rows.length ? (
+          <div className="table-wrap">
+            <table className="ledger">
+              <thead>
+                <tr>
+                  <th>Session</th>
+                  <th className="r">Attended</th>
+                  <th className="r">Agent</th>
+                  <th className="r">Dev-equiv.</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rep.sessions.map((s) => {
+                  const r = rep.rows.find((x) => x.key === s.id);
+                  return (
+                    <tr key={s.id}>
+                      <td>
+                        <Link className="row-link" href={`/sessions/${s.id}`}>
+                          <div className="title truncate">{s.title || "Untitled session"}</div>
+                          <div className="sub">
+                            {fmtDate(s.started_at, tz, { weekday: "short", month: "short", day: "numeric" })} · {s.machine_name}
+                          </div>
+                        </Link>
+                      </td>
+                      <td className="r">{hm(r?.attendedMs ?? 0)}</td>
+                      <td className="r">{hm(r?.agentMs ?? 0)}</td>
+                      <td className="r">{s.est_hours != null ? `${Number(s.est_hours).toFixed(2)} h` : "—"}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty">No sessions this month.</div>
+        )}
+      </section>
+
+      <details className="disclose section">
+        <summary>Delete this project</summary>
+        <form action={deleteProjectAction} className="row" style={{ marginTop: 12 }}>
+          <input type="hidden" name="projectId" value={id} />
+          <label className="field" style={{ maxWidth: 280 }}>
+            <span>Type “delete” to confirm. Its sessions become unassigned.</span>
+            <input type="text" name="confirm" autoComplete="off" />
+          </label>
+          <button className="btn danger" type="submit">
+            Delete project
+          </button>
+        </form>
+      </details>
+    </>
+  );
+}

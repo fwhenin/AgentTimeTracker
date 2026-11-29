@@ -1,0 +1,150 @@
+import { z } from "zod";
+import { sql } from "./db";
+import { maybeQueueEstimate } from "./estimate";
+import { matchRule, normalizeRemote } from "./match";
+import { loadRules } from "./projects";
+import { getSettings } from "./settings";
+
+export const HookEvent = z.object({
+  session_id: z.string().min(1).max(200),
+  event: z.string().min(1).max(64),
+  ts: z.string(),
+  cwd: z.string().max(2000).nullish(),
+  git: z
+    .object({ remote: z.string().max(1000).nullish(), branch: z.string().max(300).nullish(), head: z.string().max(100).nullish() })
+    .nullish(),
+  host: z.object({ hostname: z.string().max(300).nullish(), os: z.string().max(100).nullish() }).nullish(),
+  tool_name: z.string().max(200).nullish(),
+  prompt: z.string().max(4000).nullish(),
+  source: z.string().max(64).nullish(),
+  reason: z.string().max(200).nullish(),
+  notification_type: z.string().max(100).nullish(),
+  model: z.string().max(200).nullish(),
+  agent_type: z.string().max(200).nullish(),
+});
+export type HookEvent = z.infer<typeof HookEvent>;
+
+export const IngestBody = z.object({ events: z.array(HookEvent).min(1).max(500) });
+
+function title(prompt: string | null | undefined) {
+  if (!prompt) return null;
+  const t = prompt.replace(/\s+/g, " ").trim();
+  if (!t || t.startsWith("<")) return null;
+  return t.length > 140 ? `${t.slice(0, 137)}…` : t;
+}
+
+export async function ingestEvents(machineId: string, events: HookEvent[]) {
+  const sorted = [...events].sort((a, b) => a.ts.localeCompare(b.ts));
+  const touched = new Set<string>();
+  const ended = new Set<string>();
+  const newOrMoved = new Set<string>();
+  const now = Date.now();
+
+  for (const e of sorted) {
+    let ts = new Date(e.ts);
+    if (Number.isNaN(ts.getTime())) continue;
+    // A machine clock far in the future would distort reports; clamp it.
+    if (ts.getTime() > now + 5 * 60_000) ts = new Date(now);
+
+    const remote = e.git?.remote ?? null;
+    const remoteNorm = normalizeRemote(remote);
+    const isPrompt = e.event === "UserPromptSubmit";
+    const isEnd = e.event === "SessionEnd";
+    const isRestart = e.event === "SessionStart" || isPrompt;
+
+    const [row] = await sql<{ id: string; project_id: string | null; assignment: string }[]>`
+      insert into sessions (machine_id, session_key, cwd, git_remote, git_remote_norm, git_branch, git_head_start,
+        started_at, last_event_at, title, model, prompt_count, tool_count, ended_at, end_reason)
+      values (${machineId}, ${e.session_id}, ${e.cwd ?? null}, ${remote}, ${remoteNorm}, ${e.git?.branch ?? null}, ${e.git?.head ?? null},
+        ${ts}, ${ts}, ${isPrompt ? title(e.prompt) : null}, ${e.model ?? null}, ${isPrompt ? 1 : 0},
+        ${e.event === "PostToolUse" ? 1 : 0}, ${isEnd ? ts : null}, ${isEnd ? (e.reason ?? null) : null})
+      on conflict (machine_id, session_key) do update set
+        cwd = coalesce(sessions.cwd, excluded.cwd),
+        git_remote = coalesce(excluded.git_remote, sessions.git_remote),
+        git_remote_norm = coalesce(excluded.git_remote_norm, sessions.git_remote_norm),
+        git_branch = coalesce(excluded.git_branch, sessions.git_branch),
+        git_head_start = coalesce(sessions.git_head_start, excluded.git_head_start),
+        git_head_end = coalesce(${e.git?.head ?? null}, sessions.git_head_end),
+        started_at = least(sessions.started_at, excluded.started_at),
+        last_event_at = greatest(sessions.last_event_at, excluded.last_event_at),
+        title = coalesce(sessions.title, excluded.title),
+        model = coalesce(excluded.model, sessions.model),
+        prompt_count = sessions.prompt_count + excluded.prompt_count,
+        tool_count = sessions.tool_count + excluded.tool_count,
+        ended_at = case
+          when ${isEnd} then greatest(coalesce(sessions.ended_at, excluded.ended_at), excluded.ended_at)
+          when ${isRestart} and sessions.ended_at is not null and excluded.last_event_at > sessions.ended_at then null
+          else sessions.ended_at end,
+        end_reason = case when ${isEnd} then excluded.end_reason
+          when ${isRestart} and sessions.ended_at is not null and excluded.last_event_at > sessions.ended_at then null
+          else sessions.end_reason end
+      returning id, project_id, assignment`;
+
+    const data: Record<string, unknown> = {};
+    if (e.source) data.source = e.source;
+    if (e.reason) data.reason = e.reason;
+    if (e.notification_type) data.notification_type = e.notification_type;
+    if (isPrompt && e.prompt) data.prompt = e.prompt.slice(0, 500);
+    if (e.agent_type) data.agent_type = e.agent_type;
+    await sql`insert into events (session_id, type, ts, tool_name, data)
+      values (${row.id}, ${e.event}, ${ts}, ${e.tool_name ?? null}, ${Object.keys(data).length ? sql.json(data as never) : null})`;
+
+    touched.add(row.id);
+    if (row.assignment === "none") newOrMoved.add(row.id);
+    if (isEnd) ended.add(row.id);
+
+    if (e.host?.hostname || e.host?.os) {
+      await sql`update machines set hostname = coalesce(${e.host?.hostname ?? null}, hostname), os = coalesce(${e.host?.os ?? null}, os)
+        where id = ${machineId}`;
+    }
+  }
+
+  if (newOrMoved.size) {
+    const rules = await loadRules();
+    const rows = await sql<{ id: string; machine_id: string; cwd: string | null; git_remote_norm: string | null }[]>`
+      select id, machine_id, cwd, git_remote_norm from sessions where id = any(${[...newOrMoved]}::uuid[]) and assignment <> 'manual'`;
+    for (const s of rows) {
+      const rule = matchRule(rules, { machineId: s.machine_id, cwd: s.cwd, gitRemoteNorm: s.git_remote_norm });
+      if (rule) await sql`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
+    }
+  }
+  for (const id of ended) await maybeQueueEstimate(id);
+  return { sessions: touched.size };
+}
+
+/** What the hook needs to know after each call. */
+export async function hookConfig(machineId: string) {
+  const settings = await getSettings();
+  const pending =
+    settings.estimateMode === "local"
+      ? (
+          await sql<{ session_key: string }[]>`
+            select s.session_key from estimates e join sessions s on s.id = e.session_id
+            where s.machine_id = ${machineId} and e.source = 'local' and e.edited = false
+              and (e.status = 'pending' or (e.status = 'running' and e.updated_at < now() - interval '30 minutes'))
+            order by s.ended_at desc limit 5`
+        ).map((r) => r.session_key)
+      : [];
+  return {
+    uploadTranscripts: settings.uploadTranscripts,
+    estimateMode: settings.estimateMode,
+    localModel: settings.localClaudeModel || null,
+    pendingEstimates: pending,
+  };
+}
+
+export async function sessionForKey(machineId: string, key: string) {
+  const [row] = await sql<{ id: string }[]>`select id from sessions where machine_id = ${machineId} and session_key = ${key}`;
+  return row?.id ?? null;
+}
+
+/** Close sessions that went quiet without a SessionEnd (terminal closed, machine slept). */
+export async function sweepStaleSessions() {
+  const settings = await getSettings();
+  const rows = await sql<{ id: string }[]>`
+    update sessions set ended_at = last_event_at, end_reason = 'inactive'
+    where ended_at is null and last_event_at < now() - make_interval(mins => ${settings.staleAfterMinutes})
+    returning id`;
+  for (const r of rows) await maybeQueueEstimate(r.id);
+  return rows.length;
+}
