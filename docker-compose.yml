@@ -1,7 +1,9 @@
 services:
   app:
-    build: .
-    # image: ghcr.io/fwhenin/agent-time-tracker:latest
+    # Built and pushed by .github/workflows/docker.yml on every merge to main.
+    image: ghcr.io/fwhenin/agenttimetracker:${ATT_TAG:-latest}
+    # To build from source instead, comment out "image" and uncomment:
+    # build: .
     restart: unless-stopped
     env_file: .env
     environment:

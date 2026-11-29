@@ -32,10 +32,22 @@ Light and dark themes follow the system, and you can switch them by hand. The la
 
 ## Running it
 
+Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests build the image without pushing it.
+
 ```bash
 cp .env.example .env      # fill in APP_URL, SESSION_SECRET, OIDC_* (and optionally ANTHROPIC_API_KEY)
-docker compose up -d --build
+docker compose pull && docker compose up -d
 ```
+
+To update later, run `docker compose pull && docker compose up -d` again. To pin a version, set `ATT_TAG=sha-abc1234` in `.env`.
+
+**If the repository is private**, the image is private too. Either log the homelab in once with a GitHub personal access token (classic) that has the `read:packages` scope:
+
+```bash
+echo <token> | docker login ghcr.io -u fwhenin --password-stdin
+```
+
+or make the package public under GitHub → your profile → Packages → agenttimetracker → Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
 
 Database migrations run automatically on startup. The app listens on port 3000; put it behind your usual reverse proxy, and set `APP_URL` to the URL you open in a browser.
 
