@@ -331,6 +331,47 @@ describe.skipIf(!url)("tenancy", () => {
     expect(rows).toHaveLength(2);
     expect(rows.find((r) => r.user_id === alice)?.config.query).toBe("from=a");
   });
+  it("report filters: a clicked day, the Unassigned project, and bad ids", async () => {
+    const { parseReportParams, reportFilter, UNASSIGNED } = await import("@/lib/filters");
+    const { toPdf, toCsv } = await import("@/lib/export");
+    // an unassigned session on another day, with a long title
+    const other = (min: number, event: string) => ({ ...ev("a-un", event, min, "git@github.com:someone/else.git"), ts: new Date(Date.UTC(2026, 10, 3, 15, min)).toISOString() });
+    await ingestEvents(aliceMachine, alice, [other(0, "SessionStart"), other(1, "UserPromptSubmit"), other(31, "Stop")]);
+    await sql`update sessions set title = ${"A very long session title ".repeat(6)} where session_key = 'a-un'`;
+    const tz = "UTC";
+    const base = { from: "2026-11-01", to: "2026-11-30" };
+
+    const month = parseReportParams({ ...base, projects: "not-a-uuid", tags: "x'; drop", machines: "1" }, tz);
+    expect([month.projects, month.tags, month.machines]).toEqual([[], [], []]);
+    const everything = await buildReport(reportFilter(alice, parseReportParams(base, tz), tz), "session");
+    expect((await buildReport(reportFilter(alice, month, tz), "session")).rows).toHaveLength(everything.rows.length);
+    const keyOf = (r: { rows: { key: string }[]; sessions: { id: string; session_key: string }[] }) =>
+      r.rows.map((x) => r.sessions.find((y) => y.id === x.key)?.session_key);
+
+    const day = parseReportParams({ ...base, day: "2026-11-03" }, tz);
+    expect(day.day).toBe("2026-11-03");
+    const dayRep = await buildReport(reportFilter(alice, day, tz), "session");
+    expect(keyOf(dayRep)).toEqual(["a-un"]);
+    expect(parseReportParams({ ...base, day: "2026-12-03" }, tz).day).toBeUndefined(); // outside the range
+
+    const un = parseReportParams({ ...base, projects: UNASSIGNED }, tz);
+    const unRep = await buildReport(reportFilter(alice, un, tz), "session");
+    expect(unRep.rows.every((r) => r.projectId === null)).toBe(true);
+    expect(keyOf(unRep)).toContain("a-un");
+    const [proj] = (await lookups(alice)).projects;
+    const both = parseReportParams({ ...base, projects: `${proj.id},${UNASSIGNED}` }, tz);
+    const onlyProj = await buildReport(reportFilter(alice, parseReportParams({ ...base, projects: proj.id }, tz), tz), "session");
+    expect((await buildReport(reportFilter(alice, both, tz), "session")).totals.sessions).toBe(onlyProj.totals.sessions + unRep.totals.sessions);
+
+    // the session PDF renders (landscape, with wrapped titles) and the CSV drops the all-1s count column
+    const sess = parseReportParams({ ...base, group: "session" }, tz);
+    const rep = await buildReport(reportFilter(alice, sess, tz), "session");
+    const pdf = await toPdf(sess, rep, "All sessions");
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect(pdf.toString("latin1")).toMatch(/MediaBox \[0 0 792 612\]/);
+    const csv = toCsv(sess, rep);
+    expect(csv.split("\r\n")[0]).toBe("Started,Project,Session,Attended h,Agent h,Agent ÷ att.,Dev-equiv. h");
+  });
 });
 
 describe.skipIf(!url)("upgrading a single-tenant database", () => {

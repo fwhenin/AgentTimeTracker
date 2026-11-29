@@ -49,7 +49,7 @@ export function Kpis({
           {ratio(agentMs, attendedMs)}
           <small>×</small>
         </div>
-        <div className="kpi-note">Agent hours per attended hour</div>
+        <div className="kpi-note">Agent hours for each hour at the desk</div>
       </div>
     </section>
   );
@@ -59,10 +59,15 @@ export function MonthBars({
   days,
   selected,
   hrefFor,
+  keepScroll = false,
+  dimOthers = false,
 }: {
   days: { key: string; attendedMs: number; agentMs: number }[];
   selected?: string;
   hrefFor: (key: string) => string;
+  keepScroll?: boolean;
+  /** Fade the other days when one is picked (the Reports page uses the pick as a filter). */
+  dimOthers?: boolean;
 }) {
   const max = Math.max(HOUR, ...days.map((d) => Math.max(d.attendedMs, d.agentMs)));
   const step = max > 12 * HOUR ? 4 : max > 6 * HOUR ? 2 : 1;
@@ -81,7 +86,9 @@ export function MonthBars({
           <Link
             key={d.key}
             href={hrefFor(d.key)}
+            scroll={keepScroll ? false : undefined}
             className="bar-col"
+            data-dim={dimOthers && selected && selected !== d.key ? "true" : undefined}
             aria-current={selected === d.key ? "true" : undefined}
             title={`${fmtDayKey(d.key)} · attended ${hm(d.attendedMs)} · agents ${hm(d.agentMs)}`}
           >
@@ -277,5 +284,55 @@ export function ProjectChip({ name, color, href }: { name: string | null; color?
     <span className="chip" style={style}>
       {inner}
     </span>
+  );
+}
+
+export type BreakdownRow = {
+  key: string;
+  label: string;
+  color?: string | null;
+  /** Unassigned and similar get a neutral swatch. */
+  neutral?: boolean;
+  attendedMs: number;
+  agentMs: number;
+  devHours: number;
+  sessions: number;
+  href: string;
+  selected?: boolean;
+};
+
+/** Horizontal bars, one row per project (or tag). Each row is a link that toggles that filter. */
+export function BreakdownBars({ rows, anySelected, label }: { rows: BreakdownRow[]; anySelected: boolean; label: string }) {
+  const max = Math.max(HOUR / 4, ...rows.map((r) => Math.max(r.attendedMs, r.agentMs)));
+  return (
+    <ul className="hbars" aria-label={label}>
+      {rows.map((r) => (
+        <li key={r.key}>
+          <Link
+            href={r.href}
+            scroll={false}
+            className="hbar"
+            aria-current={r.selected ? "true" : undefined}
+            data-dim={anySelected && !r.selected ? "true" : undefined}
+            title={`${r.label}: attended ${hm(r.attendedMs)}, agents ${hm(r.agentMs)}, ${r.devHours.toFixed(1)} h developer-equivalent, ${r.sessions} session${r.sessions === 1 ? "" : "s"}`}
+          >
+            <span className="hbar-name">
+              <span className="sw" style={{ background: r.neutral ? "var(--rule-strong)" : `var(--sw-${r.color || "slate"})` }} />
+              <span className="truncate">{r.label}</span>
+              {r.selected && <span className="hbar-x" aria-hidden="true">×</span>}
+            </span>
+            <span className="hbar-track" aria-hidden="true">
+              <span className="att" style={{ width: `${(r.attendedMs * 100) / max}%` }} />
+              <span className="agt" style={{ width: `${(r.agentMs * 100) / max}%` }} />
+            </span>
+            <span className="hbar-val">
+              {hours(r.attendedMs, 1)}
+              <small> h</small>
+              <span className="sub">{r.devHours.toFixed(1)} dev h</span>
+            </span>
+          </Link>
+        </li>
+      ))}
+    </ul>
   );
 }

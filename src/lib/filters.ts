@@ -24,7 +24,14 @@ export type ReportParams = {
   measures: Measure[];
   group: GroupBy;
   includeUnassigned: boolean;
+  /** One day inside the range that the dashboard is narrowed to (clicked in the chart). */
+  day?: string;
 };
+
+/** Stands for "no project" in the projects list. */
+export const UNASSIGNED = "unassigned";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ids = (v: string | string[] | undefined) => list(v).filter((x) => UUID.test(x));
 
 export function currentMonth(tz: string) {
   return dayKey(Date.now(), tz).slice(0, 7);
@@ -37,27 +44,35 @@ export function parseReportParams(sp: SP, tz: string): ReportParams {
   const to = one(sp.to) && /^\d{4}-\d{2}-\d{2}$/.test(one(sp.to) as string) ? (one(sp.to) as string) : r.to;
   const measures = list(sp.measures).filter((m): m is Measure => (MEASURES as readonly string[]).includes(m));
   const g = one(sp.group);
+  const day = one(sp.day);
   return {
     from,
     to,
-    tags: list(sp.tags),
-    projects: list(sp.projects),
-    machines: list(sp.machines),
+    tags: ids(sp.tags),
+    projects: list(sp.projects).filter((x) => x === UNASSIGNED || UUID.test(x)),
+    machines: ids(sp.machines),
     measures: measures.length ? measures : [...MEASURES],
     group: g === "day" || g === "project" || g === "session" || g === "project-day" ? g : "project-day",
     includeUnassigned: list(sp.unassigned).length === 0 || list(sp.unassigned).includes("1"),
+    day: day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= from && day <= to ? day : undefined,
   };
 }
 
+export function nextDay(key: string) {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+}
+
 export function reportFilter(userId: string, p: ReportParams, tz: string): Filter {
-  const [y, m, d] = p.to.split("-").map(Number);
-  const next = new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
+  const from = p.day ?? p.from;
+  const to = p.day ?? p.to;
   return {
     userId,
-    from: dayStart(p.from, tz),
-    to: dayStart(next, tz),
+    from: dayStart(from, tz),
+    to: dayStart(nextDay(to), tz),
     tagIds: p.tags,
-    projectIds: p.projects,
+    projectIds: p.projects.filter((x) => x !== UNASSIGNED),
+    orUnassigned: p.projects.includes(UNASSIGNED),
     machineIds: p.machines,
     assignedOnly: !p.includeUnassigned,
   };
@@ -73,5 +88,6 @@ export function reportQuery(p: ReportParams): string {
   q.set("measures", p.measures.join(","));
   q.set("group", p.group);
   if (!p.includeUnassigned) q.set("unassigned", "0");
+  if (p.day) q.set("day", p.day);
   return q.toString();
 }

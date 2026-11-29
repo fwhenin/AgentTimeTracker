@@ -59,11 +59,12 @@ export const HELP: Record<HelpPage, HelpEntry> = {
   },
   reports: {
     title: "Reports",
-    body: "Totals by project and day for any date range.",
+    body: "A dashboard for any date range: totals, charts and every session, all following the same filters.",
     points: [
-      "Filter by tag, project or computer, and save the filters you use often as a preset.",
-      "Export to CSV or PDF.",
-      "Attended time is merged across overlapping sessions. Agent time adds up.",
+      "Click a day in the chart, or a project or tag, to narrow the whole page to it. Click it again, or its × at the top, to clear it.",
+      "Dates, computers, measures and the export layout live under “Dates, filters and export layout”. Save a setup you use often.",
+      "CSV and PDF exports follow exactly what the page shows.",
+      "Attended time is merged across overlapping sessions. Agent time adds up, so agent ÷ attended above 1× means agents ran in parallel.",
     ],
   },
   settings: {
