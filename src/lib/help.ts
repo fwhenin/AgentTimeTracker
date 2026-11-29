@@ -54,7 +54,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     body: "Time for one project, and the rules that pull sessions into it.",
     points: [
       "Rules match a git remote (wildcards allowed) or a folder path on one computer.",
-      "Set an idle cutoff here if this project needs a different one than the default.",
+      "Set an idle cutoff or a developer profile here if this project needs different ones than Settings.",
     ],
   },
   reports: {
@@ -72,6 +72,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     points: [
       "Each computer gets its own key. Create one, then run the install command on that computer.",
       "Use the update command to refresh the hook later. It keeps the saved key.",
+      "Already used Claude Code before installing? The import command adds those past sessions.",
       "Estimates run either on this server with an API key, or on each computer through Claude Code.",
     ],
   },

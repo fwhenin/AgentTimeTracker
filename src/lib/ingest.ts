@@ -1,3 +1,4 @@
+import type postgres from "postgres";
 import { z } from "zod";
 import { sql } from "./db";
 import { maybeQueueEstimate } from "./estimate";
@@ -34,7 +35,13 @@ function title(prompt: string | null | undefined) {
 }
 
 /** `userId` is the owner of the machine whose key sent the events; every session it creates belongs to them. */
-export async function ingestEvents(machineId: string, userId: string | null, events: HookEvent[]) {
+export async function ingestEvents(
+  machineId: string,
+  userId: string | null,
+  events: HookEvent[],
+  opts: { db?: postgres.Sql; queueEstimates?: boolean } = {},
+) {
+  const db = opts.db ?? sql;
   const sorted = [...events].sort((a, b) => a.ts.localeCompare(b.ts));
   const touched = new Set<string>();
   const ended = new Set<string>();
@@ -53,7 +60,7 @@ export async function ingestEvents(machineId: string, userId: string | null, eve
     const isEnd = e.event === "SessionEnd";
     const isRestart = e.event === "SessionStart" || isPrompt;
 
-    const [row] = await sql<{ id: string; project_id: string | null; assignment: string }[]>`
+    const [row] = await db<{ id: string; project_id: string | null; assignment: string }[]>`
       insert into sessions (user_id, machine_id, session_key, cwd, git_remote, git_remote_norm, git_branch, git_head_start,
         started_at, last_event_at, title, model, prompt_count, tool_count, ended_at, end_reason)
       values (${userId}, ${machineId}, ${e.session_id}, ${e.cwd ?? null}, ${remote}, ${remoteNorm}, ${e.git?.branch ?? null}, ${e.git?.head ?? null},
@@ -87,29 +94,29 @@ export async function ingestEvents(machineId: string, userId: string | null, eve
     if (e.notification_type) data.notification_type = e.notification_type;
     if (isPrompt && e.prompt) data.prompt = e.prompt.slice(0, 500);
     if (e.agent_type) data.agent_type = e.agent_type;
-    await sql`insert into events (session_id, type, ts, tool_name, data)
-      values (${row.id}, ${e.event}, ${ts}, ${e.tool_name ?? null}, ${Object.keys(data).length ? sql.json(data as never) : null})`;
+    await db`insert into events (session_id, type, ts, tool_name, data)
+      values (${row.id}, ${e.event}, ${ts}, ${e.tool_name ?? null}, ${Object.keys(data).length ? db.json(data as never) : null})`;
 
     touched.add(row.id);
     if (row.assignment === "none") newOrMoved.add(row.id);
     if (isEnd) ended.add(row.id);
 
     if (e.host?.hostname || e.host?.os) {
-      await sql`update machines set hostname = coalesce(${e.host?.hostname ?? null}, hostname), os = coalesce(${e.host?.os ?? null}, os)
+      await db`update machines set hostname = coalesce(${e.host?.hostname ?? null}, hostname), os = coalesce(${e.host?.os ?? null}, os)
         where id = ${machineId}`;
     }
   }
 
   if (newOrMoved.size) {
     const rules = userId ? await loadRules(userId) : [];
-    const rows = await sql<{ id: string; machine_id: string; cwd: string | null; git_remote_norm: string | null }[]>`
+    const rows = await db<{ id: string; machine_id: string; cwd: string | null; git_remote_norm: string | null }[]>`
       select id, machine_id, cwd, git_remote_norm from sessions where id = any(${[...newOrMoved]}::uuid[]) and assignment <> 'manual'`;
     for (const s of rows) {
       const rule = matchRule(rules, { machineId: s.machine_id, cwd: s.cwd, gitRemoteNorm: s.git_remote_norm });
-      if (rule) await sql`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
+      if (rule) await db`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
     }
   }
-  for (const id of ended) await maybeQueueEstimate(id);
+  if (opts.queueEstimates !== false) for (const id of ended) await maybeQueueEstimate(id);
   return { sessions: touched.size };
 }
 

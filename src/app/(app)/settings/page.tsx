@@ -1,7 +1,7 @@
 import { requireUid } from "@/lib/auth";
 import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
-import { NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
+import { ImportSnippet, NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
 import { sql } from "@/lib/db";
 import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import type { SP } from "@/lib/filters";
@@ -118,6 +118,12 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
           </details>
           <details className="disclose">
+            <summary className="small">Import past sessions from a computer</summary>
+            <div style={{ marginTop: 10 }}>
+              <ImportSnippet server={server} />
+            </div>
+          </details>
+          <details className="disclose">
             <summary className="small">Uninstall from a computer</summary>
             <div style={{ marginTop: 10 }}>
               <div className="stack" style={{ gap: 8 }}>
@@ -179,7 +185,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <label className="field">
               <span>Who is the “developer”?</span>
               <textarea name="estimateGuidance" rows={3} defaultValue={settings.estimateGuidance} placeholder={DEFAULT_GUIDANCE} />
-              <span className="hint">Guides every estimate. Leave empty for the default shown.</span>
+              <span className="hint">Guides every estimate. A project can set its own. Leave empty for the default shown.</span>
             </label>
             <label className="check">
               <input type="checkbox" name="uploadTranscripts" defaultChecked={settings.uploadTranscripts} /> Upload session transcripts (needed for

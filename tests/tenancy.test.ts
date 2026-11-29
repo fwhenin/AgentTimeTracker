@@ -216,6 +216,72 @@ describe.skipIf(!url)("tenancy", () => {
     expect((await getSettings(alice)).introsSeen).toEqual([]);
   });
 
+  it("estimates use the project's developer profile, then the user's, then the default", async () => {
+    const { buildEstimatePrompt, DEFAULT_GUIDANCE } = await import("@/lib/estimate");
+    const zlib = await import("node:zlib");
+    const [s] = await sql<{ id: string }[]>`select id from sessions where user_id = ${alice} limit 1`;
+    const line = JSON.stringify({ type: "user", message: { role: "user", content: "fix the bug" } });
+    await sql`insert into transcripts (session_id, content, bytes) values (${s.id}, ${zlib.gzipSync(line)}, ${line.length})
+      on conflict (session_id) do nothing`;
+    const [proj] = await sql<{ id: string }[]>`insert into projects (user_id, name) values (${alice}, 'Guided') returning id`;
+    await sql`update sessions set project_id = ${proj.id} where id = ${s.id}`;
+    await saveSettings(alice, { estimateGuidance: "" });
+    expect((await buildEstimatePrompt(s.id))!.system).toContain(DEFAULT_GUIDANCE);
+    await saveSettings(alice, { estimateGuidance: "A junior developer." });
+    expect((await buildEstimatePrompt(s.id))!.system).toContain("A junior developer.");
+    await as(alice, () =>
+      actions.updateProjectAction(fd({ projectId: proj.id, name: "Guided", estimateGuidance: "A staff engineer on this team." })).catch(() => {}),
+    );
+    // bob can't change alice's project
+    await as(bob, () => actions.updateProjectAction(fd({ projectId: proj.id, name: "x", estimateGuidance: "hacked" })).catch(() => {}));
+    const sys = (await buildEstimatePrompt(s.id))!.system;
+    expect(sys).toContain("A staff engineer on this team.");
+    expect(sys).not.toContain("A junior developer.");
+  });
+
+  it("history import is idempotent and never touches sessions it already has", async () => {
+    const { importSession } = await import("@/lib/import");
+    const evs = [ev("h1", "SessionStart", 100), ev("h1", "UserPromptSubmit", 101), ev("h1", "PreToolUse", 102), ev("h1", "Stop", 110)];
+    evs.push({ ...ev("h1", "SessionEnd", 110), reason: "imported" } as (typeof evs)[number]);
+    const count = async (key: string) =>
+      (await sql<{ n: number }[]>`select count(*)::int as n from events e join sessions s on s.id = e.session_id where s.session_key = ${key}`)[0].n;
+
+    expect(await importSession(aliceMachine, alice, "h1", evs)).toEqual({ status: "created", needsTranscript: true });
+    expect(await count("h1")).toBe(5);
+    const [s1] = await sql`select id, started_at, ended_at, prompt_count, user_id from sessions where session_key = 'h1'`;
+    expect(s1.user_id).toBe(alice);
+    expect(s1.prompt_count).toBe(1);
+    expect(s1.ended_at).not.toBeNull();
+
+    // run again, twice at once: nothing new
+    const again = await Promise.all([importSession(aliceMachine, alice, "h1", evs), importSession(aliceMachine, alice, "h1", evs)]);
+    expect(again.map((r) => r.status)).toEqual(["exists", "exists"]);
+    expect(await count("h1")).toBe(5);
+    const [s2] = await sql`select prompt_count, started_at from sessions where session_key = 'h1'`;
+    expect(s2.prompt_count).toBe(1);
+
+    // concurrent first imports create the session once
+    const first = await Promise.all([1, 2, 3].map(() => importSession(aliceMachine, alice, "h2", evs.map((e) => ({ ...e, session_id: "h2" })))));
+    expect(first.filter((r) => r.status === "created")).toHaveLength(1);
+    expect(await count("h2")).toBe(5);
+
+    // a session the hook tracked live keeps its own events, and a hand-edited estimate stays
+    const [live] = await sql<{ id: string }[]>`select id from sessions where session_key = 'a1' and machine_id = ${aliceMachine}`;
+    const before = await count("a1");
+    await sql`insert into estimates (session_id, status, source, hours, edited) values (${live.id}, 'done', 'server', 7, true)
+      on conflict (session_id) do update set hours = 7, edited = true`;
+    const r = await importSession(aliceMachine, alice, "a1", evs.map((e) => ({ ...e, session_id: "a1" })));
+    expect(r.status).toBe("exists");
+    expect(await count("a1")).toBe(before);
+    const [est] = await sql`select hours, edited from estimates where session_id = ${live.id}`;
+    expect(est).toMatchObject({ hours: 7, edited: true });
+
+    // the same session key on bob's machine is bob's own session
+    expect((await importSession(bobMachine, bob, "h1", evs)).status).toBe("created");
+    const owners = await sql<{ user_id: string }[]>`select user_id from sessions where session_key = 'h1' order by user_id`;
+    expect(owners.map((o) => o.user_id).sort()).toEqual([alice, bob].sort());
+  });
+
   it("presets are per user", async () => {
     await as(alice, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=a" })));
     await as(bob, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=b" })));

@@ -16,5 +16,6 @@ export async function proxy(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|fonts/).*)"],
+  // ingest and hook routes check their own key; skipping the proxy also avoids its 10 MB body cap on transcript uploads
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon.svg|fonts/|api/ingest/|api/hook/).*)"],
 };
