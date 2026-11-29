@@ -1,0 +1,211 @@
+import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
+import { CodeBox } from "@/components/copy";
+import { NewMachineForm, RotateKeyForm } from "@/components/key-forms";
+import { sql } from "@/lib/db";
+import { DEFAULT_GUIDANCE } from "@/lib/estimate";
+import type { SP } from "@/lib/filters";
+import { relTime } from "@/lib/format";
+import { appUrl, getSettings, serverKeyConfigured } from "@/lib/settings";
+
+export const dynamic = "force-dynamic";
+export const metadata = { title: "Settings" };
+
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<SP> }) {
+  const sp = await searchParams;
+  const settings = await getSettings();
+  const server = appUrl();
+  const machines = await sql<
+    { id: string; name: string; hostname: string | null; os: string | null; last_seen_at: Date | null; sessions: number; key_id: string | null; prefix: string | null; key_used: Date | null }[]
+  >`select m.id, m.name, m.hostname, m.os, m.last_seen_at,
+      (select count(*)::int from sessions s where s.machine_id = m.id) as sessions,
+      k.id as key_id, k.prefix, k.last_used_at as key_used
+    from machines m
+    left join lateral (select * from api_keys k where k.machine_id = m.id and k.revoked_at is null order by created_at desc limit 1) k on true
+    order by m.created_at`;
+  const hasKey = serverKeyConfigured();
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <div className="eyebrow">Settings</div>
+          <h1>Machines, estimates and time</h1>
+        </div>
+        {sp.saved && <span className="toast">Settings saved.</span>}
+      </div>
+
+      <section className="card">
+        <div className="card-head">
+          <h2>Computers</h2>
+          <span className="sub">Each computer that runs Claude Code gets its own key.</span>
+        </div>
+        <div className="card-pad stack">
+          {machines.length > 0 && (
+            <div className="table-wrap">
+              <table className="ledger">
+                <thead>
+                  <tr>
+                    <th>Computer</th>
+                    <th>Key</th>
+                    <th className="r">Sessions</th>
+                    <th>Last seen</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {machines.map((m) => (
+                    <tr key={m.id}>
+                      <td>
+                        <form action={renameMachineAction} className="row" style={{ gap: 6 }}>
+                          <input type="hidden" name="machineId" value={m.id} />
+                          <input type="text" name="name" defaultValue={m.name} aria-label="Computer name" style={{ maxWidth: 220 }} />
+                          <button className="btn ghost sm" type="submit">
+                            Rename
+                          </button>
+                        </form>
+                        <div className="sub">{[m.hostname, m.os].filter(Boolean).join(" · ") || "Not connected yet"}</div>
+                      </td>
+                      <td>
+                        {m.prefix ? (
+                          <>
+                            <span className="mono">{m.prefix}…</span>
+                            <div className="sub">used {relTime(m.key_used)}</div>
+                          </>
+                        ) : (
+                          <span className="badge red">No active key</span>
+                        )}
+                      </td>
+                      <td className="r">{m.sessions}</td>
+                      <td>{relTime(m.last_seen_at)}</td>
+                      <td>
+                        <details className="disclose">
+                          <summary className="small">Manage</summary>
+                          <div className="stack" style={{ marginTop: 10, gap: 10, minWidth: 260 }}>
+                            <RotateKeyForm machineId={m.id} server={server} />
+                            {m.key_id && (
+                              <form action={revokeKeyAction}>
+                                <input type="hidden" name="keyId" value={m.key_id} />
+                                <button className="btn sm danger" type="submit">
+                                  Revoke key
+                                </button>
+                              </form>
+                            )}
+                            <form action={deleteMachineAction} className="row" style={{ gap: 6 }}>
+                              <input type="hidden" name="machineId" value={m.id} />
+                              <input type="text" name="confirm" placeholder="type delete" aria-label="Type delete to confirm" style={{ maxWidth: 120 }} />
+                              <button className="btn sm danger" type="submit">
+                                Delete with sessions
+                              </button>
+                            </form>
+                          </div>
+                        </details>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <NewMachineForm server={server} />
+          <details className="disclose">
+            <summary className="small">Uninstall from a computer</summary>
+            <div style={{ marginTop: 10 }}>
+              <div className="stack" style={{ gap: 8 }}>
+                <span className="hint">macOS / Linux</span>
+                <CodeBox code="node ~/.agent-time-tracker/install.mjs --uninstall" />
+                <span className="hint">Windows (PowerShell)</span>
+                <CodeBox code="node $HOME\.agent-time-tracker\install.mjs --uninstall" />
+                <span className="hint">Add --purge to also delete the saved key.</span>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <form action={saveSettingsAction} className="stack section">
+        <section className="card">
+          <div className="card-head">
+            <h2>Developer-time estimates</h2>
+          </div>
+          <div className="card-pad stack">
+            <div className="field">
+              <span className="label">Where estimates run</span>
+              <div className="stack" style={{ gap: 10 }}>
+                <label className="check" style={{ alignItems: "flex-start" }}>
+                  <input type="radio" name="estimateMode" value="server" defaultChecked={settings.estimateMode === "server"} />
+                  <span>
+                    <strong>On this server</strong> with an Anthropic API key.{" "}
+                    {hasKey ? <span className="badge green">key found</span> : <span className="badge red">ANTHROPIC_API_KEY not set</span>}
+                    <div className="hint">Runs as soon as a session ends. Billed to the API key.</div>
+                  </span>
+                </label>
+                <label className="check" style={{ alignItems: "flex-start" }}>
+                  <input type="radio" name="estimateMode" value="local" defaultChecked={settings.estimateMode === "local"} />
+                  <span>
+                    <strong>On each computer</strong> with Claude Code.
+                    <div className="hint">
+                      The hook runs <code>claude -p</code> in the background after a session ends, using your Claude subscription. No API key needed.
+                    </div>
+                  </span>
+                </label>
+                <label className="check">
+                  <input type="radio" name="estimateMode" value="off" defaultChecked={settings.estimateMode === "off"} />
+                  <span>
+                    <strong>Off</strong>
+                  </span>
+                </label>
+              </div>
+            </div>
+            <div className="form-grid">
+              <label className="field">
+                <span>Server model</span>
+                <input type="text" name="estimateModel" defaultValue={settings.estimateModel} className="mono" />
+              </label>
+              <label className="field">
+                <span>Claude Code model (local)</span>
+                <input type="text" name="localClaudeModel" defaultValue={settings.localClaudeModel} placeholder="Claude Code’s default" className="mono" />
+              </label>
+            </div>
+            <label className="field">
+              <span>Who is the “developer”?</span>
+              <textarea name="estimateGuidance" rows={3} defaultValue={settings.estimateGuidance} placeholder={DEFAULT_GUIDANCE} />
+              <span className="hint">Guides every estimate. Leave empty for the default shown.</span>
+            </label>
+            <label className="check">
+              <input type="checkbox" name="uploadTranscripts" defaultChecked={settings.uploadTranscripts} /> Upload session transcripts (needed for
+              estimates)
+            </label>
+          </div>
+        </section>
+
+        <section className="card">
+          <div className="card-head">
+            <h2>Time</h2>
+          </div>
+          <div className="card-pad form-grid">
+            <label className="field">
+              <span>Time zone</span>
+              <input type="text" name="timezone" defaultValue={settings.timezone} className="mono" />
+              <span className="hint">Decides where days start and end in reports.</span>
+            </label>
+            <label className="field">
+              <span>Idle cutoff (minutes)</span>
+              <input type="number" name="idleCutoffMinutes" min={1} max={480} defaultValue={settings.idleCutoffMinutes} />
+              <span className="hint">Default for projects without their own.</span>
+            </label>
+            <label className="field">
+              <span>Close quiet sessions after (minutes)</span>
+              <input type="number" name="staleAfterMinutes" min={5} max={1440} defaultValue={settings.staleAfterMinutes} />
+              <span className="hint">For sessions that never sent a SessionEnd.</span>
+            </label>
+          </div>
+        </section>
+        <div>
+          <button className="btn primary" type="submit">
+            Save settings
+          </button>
+        </div>
+      </form>
+    </>
+  );
+}

@@ -1,1 +1,134 @@
-# AgentTimeTracker
+# Agent Time Tracker
+
+A small self-hosted app that records how long your Claude Code agents run, how long you were at the desk while they ran, and how many hours the same work would have taken a developer. It's built for monthly billing: pick a month, filter to a client's tag, and export the numbers.
+
+- **Docker Compose**: one Next.js app and Postgres.
+- **Sign-in with any OpenID Connect provider**, for example PocketID.
+- **One key per computer.** Keys are created in the UI, shown once, stored hashed, and can be revoked.
+- **Claude Code hooks** report sessions. One Node script, no dependencies, on Windows, macOS and Linux.
+
+## The three numbers
+
+Raw hook events are stored, and every number is worked out from them when you look at it. If you change a setting, past months are recalculated.
+
+| Measure | What it means |
+| --- | --- |
+| **Attended** | Wall-clock time with activity: prompts, tool calls, the agent working. Any gap longer than the idle cutoff (15 minutes by default, can be set per project) with no activity is removed. Overlapping sessions are **merged**, so one hour at the desk with three agents running counts as one hour. |
+| **Agent time** | Time from each prompt to the agent finishing (`UserPromptSubmit` → `Stop`), minus time spent waiting on a permission prompt. It is **summed** across sessions, so three agents running for an hour count as three hours. The app also shows the merged figure: how long at least one agent was running. |
+| **Developer-equivalent** | An estimate of how long a developer without an agent would need for the same work. It's based on the session transcript and the git diff, comes with a task breakdown and a rationale, and you can edit it. For daily rows, a session's estimate is split across days by its agent time. |
+
+**Parallelism** is agent time ÷ attended time. A value of 3.0× means three agent-hours for every hour you were at the desk.
+
+## Screens
+
+- **Dashboard**: the month at a glance, a bar per day, and a timeline for one day. The timeline has a lane per session, plus rows for “you” and for how many agents were running at once.
+- **Sessions**: a filterable list. Each session page shows its timeline, raw events, details, the transcript download, its project, and the estimate (edit it, revert it, or run it again).
+- **Unassigned**: sessions that matched no project, grouped by repository or folder. Assigning a group creates a rule, so later sessions match on their own.
+- **Projects**: tags, rules, an idle cutoff override, and this month's sessions.
+- **Reports**: date range, tags, projects, machines, which measures to show, and rows by project per day, day, project, or session. Totals are at the bottom. Setups can be saved as presets, and reports export to CSV and PDF.
+- **Settings**: computers and keys with the install command, where estimates run, and the time zone and cutoffs.
+
+Light and dark themes follow the system, and you can switch them by hand. The layout works on a phone.
+
+## Running it
+
+Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests build the image without pushing it.
+
+```bash
+cp .env.example .env      # fill in APP_URL, SESSION_SECRET, OIDC_* (and optionally ANTHROPIC_API_KEY)
+docker compose pull && docker compose up -d
+```
+
+To update later, run `docker compose pull && docker compose up -d` again. To pin a version, set `ATT_TAG=sha-abc1234` in `.env`.
+
+**If the repository is private**, the image is private too. Either log the homelab in once with a GitHub personal access token (classic) that has the `read:packages` scope:
+
+```bash
+echo <token> | docker login ghcr.io -u fwhenin --password-stdin
+```
+
+or make the package public under GitHub → your profile → Packages → agenttimetracker → Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
+
+Database migrations run automatically on startup. The app listens on port 3000; put it behind your usual reverse proxy, and set `APP_URL` to the URL you open in a browser.
+
+### PocketID (or any OIDC provider)
+
+1. Create an OIDC client in PocketID with the callback URL `https://<APP_URL>/api/auth/callback`.
+2. Put the issuer URL, client ID and secret in `.env` as `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+3. Optionally limit sign-in with `ALLOWED_EMAILS=you@example.com`.
+
+The app uses the authorization code flow with PKCE. If the provider is on plain `http` inside your LAN, set `OIDC_ALLOW_HTTP=true`.
+
+## Connecting a computer
+
+In **Settings → Computers**, name the machine and click **Create key**. Then run the command shown on that machine. It needs Node 18+ and a recent Claude Code.
+
+```bash
+# macOS / Linux
+curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --key att_…
+```
+
+```powershell
+# Windows (PowerShell)
+irm https://<APP_URL>/api/hook/install.mjs -OutFile $env:TEMP\att-install.mjs; node $env:TEMP\att-install.mjs --key att_…
+```
+
+The installer:
+
+- checks the key against the server
+- saves the hook and key to `~/.agent-time-tracker/`
+- adds entries to your user-level `~/.claude/settings.json`, keeping the rest of the file and writing a backup first.
+
+The hooks use the exec form (`command` + `args`), so no shell is involved, and the same entry works on all three operating systems. They run with `async: true`, so they never slow Claude Code down. Run the installer again to update. Use `--uninstall` to remove the hooks, and add `--purge` to delete the saved key too.
+
+What the hook sends:
+
+- **On each event:** the event name, time, folder, git remote, branch and HEAD, hostname, tool name, and the first 4,000 characters of each prompt.
+- **On `Stop` (at most every 10 minutes) and at `SessionEnd`:** the gzipped transcript and the git diff stats since the session started.
+
+If the server can't be reached, events are queued in `~/.agent-time-tracker/spool.jsonl` and sent with the next event. Errors go to `~/.agent-time-tracker/hook.log` and never to Claude Code.
+
+## How sessions find their project
+
+1. **Git repository rules** come first. Remotes are normalised, so `git@github.com:Stack/App.git` and `https://github.com/stack/app` are the same repository, on either computer. Use `*` to match a whole organisation, for example `github.com/stack-org/*`.
+2. **Folder rules** are the fallback, for folders without a remote. They can apply to one machine or to any machine. Windows paths are matched case-insensitively.
+3. Anything left over goes to **Unassigned**.
+
+Assigning a session by hand always wins over the rules.
+
+## Developer-time estimates
+
+Choose where estimates run in **Settings**:
+
+- **On the server:** set `ANTHROPIC_API_KEY`. When a session ends and its transcript has been uploaded, the server asks Claude (default model `claude-opus-5-5`, which you can change) for a structured estimate. The request turns on server-side refusal fallbacks.
+- **On each computer:** no API key needed. After a session ends, the hook runs `claude -p --output-format json --json-schema … --no-session-persistence` in the background, which uses your Claude subscription. It sets an environment variable so the run doesn't trigger the hook again. Estimates that couldn't run, for example because the computer was off, are picked up the next time that computer starts a session.
+- **Off.**
+
+Under “Who is the developer?” you can change who the estimate is for. Sessions that never send `SessionEnd` (a terminal closed, or a laptop asleep) are closed after 60 minutes of silence and estimated then.
+
+## Development
+
+```bash
+npm install
+# Postgres 16 running locally, then:
+echo 'DATABASE_URL=postgres://…' > .env.local
+echo 'AUTH_DISABLED=true' >> .env.local     # skip sign-in locally
+npm run dev
+npm test                                     # time maths and project matching
+node scripts/seed-demo.mjs                   # three weeks of fake sessions to look at
+```
+
+Layout:
+
+- `src/lib/time.ts`: the time maths (turns, idle cutoff, merging, day splits).
+- `src/lib/metrics.ts`: report aggregation.
+- `src/lib/match.ts`: project matching.
+- `src/lib/estimate.ts`: transcript condensing, the prompt, and the server estimator.
+- `hook/`: the machine-side hook and installer.
+
+## Known limits (v0.1)
+
+- Claude Code only.
+- Single tenant: everyone who can sign in sees everything.
+- The transcript format is internal to Claude Code, so it is parsed defensively. If a future version changes it, estimates may lose detail, but time tracking doesn't depend on it.
+- Agent time counts a turn up to `Stop`. Background subagents that outlive the turn aren't counted separately.
