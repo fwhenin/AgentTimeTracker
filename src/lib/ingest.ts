@@ -2,6 +2,7 @@ import type postgres from "postgres";
 import { z } from "zod";
 import { sql } from "./db";
 import { maybeQueueEstimate } from "./estimate";
+import { maybeQueueTitle } from "./title";
 import { matchRule, normalizeRemote } from "./match";
 import { loadRules } from "./projects";
 import { getSettings } from "./settings";
@@ -116,13 +117,27 @@ export async function ingestEvents(
       if (rule) await db`update sessions set project_id = ${rule.projectId}, assignment = 'auto' where id = ${s.id}`;
     }
   }
-  if (opts.queueEstimates !== false) for (const id of ended) await maybeQueueEstimate(id);
+  if (opts.queueEstimates !== false)
+    for (const id of ended) {
+      await maybeQueueTitle(id);
+      await maybeQueueEstimate(id);
+    }
   return { sessions: touched.size };
 }
 
 /** What the hook needs to know after each call. */
 export async function hookConfig(machineId: string, userId: string | null) {
   const settings = await getSettings(userId);
+  const pendingTitles =
+    settings.estimateMode === "local"
+      ? (
+          await sql<{ session_key: string }[]>`
+            select session_key from sessions
+            where machine_id = ${machineId} and title_source <> 'manual'
+              and (title_status = 'pending' or (title_status = 'running' and title_updated_at < now() - interval '30 minutes'))
+            order by ended_at desc nulls last limit 10`
+        ).map((r) => r.session_key)
+      : [];
   const pending =
     settings.estimateMode === "local"
       ? (
@@ -138,6 +153,7 @@ export async function hookConfig(machineId: string, userId: string | null) {
     estimateMode: settings.estimateMode,
     localModel: settings.localClaudeModel || null,
     pendingEstimates: pending,
+    pendingTitles,
   };
 }
 
@@ -158,7 +174,10 @@ export async function sweepStaleSessions() {
       where ended_at is null and user_id is not distinct from ${user_id}
         and last_event_at < now() - make_interval(mins => ${settings.staleAfterMinutes})
       returning id`;
-    for (const r of rows) await maybeQueueEstimate(r.id);
+    for (const r of rows) {
+      await maybeQueueTitle(r.id);
+      await maybeQueueEstimate(r.id);
+    }
     closed += rows.length;
   }
   return closed;

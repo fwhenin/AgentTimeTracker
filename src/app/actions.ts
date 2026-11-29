@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireUid } from "@/lib/auth";
 import { sql } from "@/lib/db";
 import { markEstimate, maybeQueueEstimate, queueServerEstimate } from "@/lib/estimate";
+import { maybeQueueTitle } from "@/lib/title";
 import { SWATCHES } from "@/lib/format";
 import { createKey } from "@/lib/keys";
 import { ensureMigrated } from "@/lib/migrate";
@@ -285,6 +286,25 @@ export async function reestimateAction(fd: FormData) {
   }
   await maybeQueueEstimate(id).catch(() => {});
   revalidatePath(`/sessions/${id}`);
+}
+
+export async function generateTitleAction(fd: FormData) {
+  const uid = await guard();
+  const id = str(fd, "sessionId");
+  if (!(await ownsSession(uid, id))) return;
+  await maybeQueueTitle(id, { force: true });
+  revalidatePath(`/sessions/${id}`);
+}
+
+/** A title typed by the user. Automatic titles never replace it; "Generate title" still can. */
+export async function renameSessionAction(fd: FormData) {
+  const uid = await guard();
+  const id = str(fd, "sessionId");
+  const title = str(fd, "title").replace(/\s+/g, " ").slice(0, 200);
+  if (!title || !(await ownsSession(uid, id))) return;
+  await sql`update sessions set title = ${title}, title_source = 'manual', title_status = null, title_error = null, title_updated_at = now()
+    where id = ${id} and user_id = ${uid}`;
+  revalidatePath("/", "layout");
 }
 
 // ---------- report presets ----------

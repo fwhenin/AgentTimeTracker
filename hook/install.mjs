@@ -329,7 +329,7 @@ async function importHistory(args, server, key) {
       ".",
   );
   if (toEstimate.length) await startLocalEstimates(server, toEstimate, cfg);
-  else if (counts.created && cfg.estimateMode === "server") console.log("  Developer estimates are running on the server.");
+  else if (counts.created && cfg.estimateMode === "server") console.log("  Titles and developer estimates are being written on the server.");
 }
 
 async function post(server, key, route, body) {
@@ -351,10 +351,14 @@ async function startLocalEstimates(server, ids, cfg) {
   const res = await fetch(`${server}/api/hook/hook.mjs`).catch(() => null);
   if (res && res.ok) fs.writeFileSync(hookPath, await res.text());
   const taskFile = path.join(DIR, `import-estimates-${Date.now()}.json`);
-  fs.writeFileSync(taskFile, JSON.stringify({ tasks: ids.map((id) => ({ kind: "estimate", session_id: id })), model: cfg.localModel || null }));
+  const tasks = ids.flatMap((id) => [
+    { kind: "title", session_id: id },
+    { kind: "estimate", session_id: id },
+  ]);
+  fs.writeFileSync(taskFile, JSON.stringify({ tasks, model: cfg.localModel || null }));
   const child = spawn(process.execPath, [hookPath, "--worker", `@${taskFile}`], { detached: true, stdio: "ignore", windowsHide: true });
   child.unref();
-  console.log(`  Running ${ids.length} developer estimates in the background with Claude Code. They appear in the tracker as they finish.`);
+  console.log(`  Writing titles and developer estimates for ${ids.length} sessions in the background with Claude Code. They appear in the tracker as they finish.`);
 }
 
 async function main() {

@@ -113,6 +113,10 @@ What the hook sends:
 
 If the server can't be reached, events are queued in `~/.agent-time-tracker/spool.jsonl` and sent with the next event. Errors go to `~/.agent-time-tracker/hook.log` and never to Claude Code.
 
+## Session titles
+
+When a session ends, a short title is written for it (3 to 8 words, like a commit subject) to replace the first prompt. It runs wherever estimates run: on the server, or through Claude Code on the computer. It is a separate job from the developer estimate. On the session page, Actions has **Generate title** and **Estimate again** to rerun either one on its own, and **Rename** to type your own title. Typed titles are never replaced automatically.
+
 ## How sessions find their project
 
 1. **Git repository rules** come first. Remotes are normalised, so `git@github.com:Stack/App.git` and `https://github.com/stack/app` are the same repository, on either computer. Use `*` to match a whole organisation, for example `github.com/stack-org/*`.

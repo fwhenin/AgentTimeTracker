@@ -1,7 +1,7 @@
 import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { assignSessionAction, editEstimateAction, reestimateAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
+import { assignSessionAction, editEstimateAction, generateTitleAction, reestimateAction, renameSessionAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
 import { DayTimeline, ProjectChip } from "@/components/charts";
 import { ActionMenu, SidePanel } from "@/components/menus";
 import { sql } from "@/lib/db";
@@ -65,6 +65,9 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
       diff_stats: DiffStats | null;
       transcript_bytes: number | null;
       transcript_at: Date | null;
+      title_source: string;
+      title_status: string | null;
+      title_error: string | null;
     }[]
   >`select s.*, m.name as machine_name, p.name as project_name, p.color as project_color, p.idle_cutoff_minutes,
       t.bytes as transcript_bytes, t.uploaded_at as transcript_at
@@ -110,6 +113,17 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
             <HelpButton />
           </div>
           <h1 style={{ overflowWrap: "anywhere" }}>{s.title || "Untitled session"}</h1>
+          {s.title_status === "pending" || s.title_status === "running" ? (
+            <p className="hint" style={{ margin: "4px 0 0" }}>
+              {settings.estimateMode === "local" && s.title_status === "pending"
+                ? `A short title will be written through Claude Code on ${s.machine_name} the next time it starts or ends a session.`
+                : "Writing a short title…"}
+            </p>
+          ) : s.title_status === "error" ? (
+            <p className="hint" style={{ margin: "4px 0 0" }} title={s.title_error ?? undefined}>
+              Couldn’t write a title. Try Actions → Generate title.
+            </p>
+          ) : null}
           <div className="row" style={{ marginTop: 10 }}>
             <ProjectChip name={s.project_name} color={s.project_color} href={s.project_id ? `/projects/${s.project_id}` : "/unassigned"} />
             {tl?.live ? (
@@ -128,6 +142,14 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
             </button>
           </form>
           {settings.estimateMode !== "off" && s.transcript_bytes && (
+            <form action={generateTitleAction}>
+              <input type="hidden" name="sessionId" value={id} />
+              <button className="menu-item" type="submit">
+                {s.title_source === "generated" ? "Generate title again" : "Generate title"}
+              </button>
+            </form>
+          )}
+          {settings.estimateMode !== "off" && s.transcript_bytes && (
             <form action={reestimateAction}>
               <input type="hidden" name="sessionId" value={id} />
               <button className="menu-item" type="submit">
@@ -143,6 +165,17 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               </button>
             </form>
           )}
+          <form action={renameSessionAction} className="menu-form">
+            <input type="hidden" name="sessionId" value={id} />
+            <div className="menu-title">Rename</div>
+            <label className="field">
+              <span>Title</span>
+              <input type="text" name="title" defaultValue={s.title ?? ""} maxLength={200} required />
+            </label>
+            <button className="btn sm" type="submit">
+              Save title
+            </button>
+          </form>
           <form action={editEstimateAction} className="menu-form">
             <input type="hidden" name="sessionId" value={id} />
             <div className="menu-title">Set your own estimate</div>
