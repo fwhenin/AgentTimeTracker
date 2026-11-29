@@ -33,7 +33,8 @@ function title(prompt: string | null | undefined) {
   return t.length > 140 ? `${t.slice(0, 137)}…` : t;
 }
 
-export async function ingestEvents(machineId: string, events: HookEvent[]) {
+/** `userId` is the owner of the machine whose key sent the events; every session it creates belongs to them. */
+export async function ingestEvents(machineId: string, userId: string | null, events: HookEvent[]) {
   const sorted = [...events].sort((a, b) => a.ts.localeCompare(b.ts));
   const touched = new Set<string>();
   const ended = new Set<string>();
@@ -53,9 +54,9 @@ export async function ingestEvents(machineId: string, events: HookEvent[]) {
     const isRestart = e.event === "SessionStart" || isPrompt;
 
     const [row] = await sql<{ id: string; project_id: string | null; assignment: string }[]>`
-      insert into sessions (machine_id, session_key, cwd, git_remote, git_remote_norm, git_branch, git_head_start,
+      insert into sessions (user_id, machine_id, session_key, cwd, git_remote, git_remote_norm, git_branch, git_head_start,
         started_at, last_event_at, title, model, prompt_count, tool_count, ended_at, end_reason)
-      values (${machineId}, ${e.session_id}, ${e.cwd ?? null}, ${remote}, ${remoteNorm}, ${e.git?.branch ?? null}, ${e.git?.head ?? null},
+      values (${userId}, ${machineId}, ${e.session_id}, ${e.cwd ?? null}, ${remote}, ${remoteNorm}, ${e.git?.branch ?? null}, ${e.git?.head ?? null},
         ${ts}, ${ts}, ${isPrompt ? title(e.prompt) : null}, ${e.model ?? null}, ${isPrompt ? 1 : 0},
         ${e.event === "PostToolUse" ? 1 : 0}, ${isEnd ? ts : null}, ${isEnd ? (e.reason ?? null) : null})
       on conflict (machine_id, session_key) do update set
@@ -100,7 +101,7 @@ export async function ingestEvents(machineId: string, events: HookEvent[]) {
   }
 
   if (newOrMoved.size) {
-    const rules = await loadRules();
+    const rules = userId ? await loadRules(userId) : [];
     const rows = await sql<{ id: string; machine_id: string; cwd: string | null; git_remote_norm: string | null }[]>`
       select id, machine_id, cwd, git_remote_norm from sessions where id = any(${[...newOrMoved]}::uuid[]) and assignment <> 'manual'`;
     for (const s of rows) {
@@ -113,8 +114,8 @@ export async function ingestEvents(machineId: string, events: HookEvent[]) {
 }
 
 /** What the hook needs to know after each call. */
-export async function hookConfig(machineId: string) {
-  const settings = await getSettings();
+export async function hookConfig(machineId: string, userId: string | null) {
+  const settings = await getSettings(userId);
   const pending =
     settings.estimateMode === "local"
       ? (
@@ -140,11 +141,18 @@ export async function sessionForKey(machineId: string, key: string) {
 
 /** Close sessions that went quiet without a SessionEnd (terminal closed, machine slept). */
 export async function sweepStaleSessions() {
-  const settings = await getSettings();
-  const rows = await sql<{ id: string }[]>`
-    update sessions set ended_at = last_event_at, end_reason = 'inactive'
-    where ended_at is null and last_event_at < now() - make_interval(mins => ${settings.staleAfterMinutes})
-    returning id`;
-  for (const r of rows) await maybeQueueEstimate(r.id);
-  return rows.length;
+  // Each owner has their own "close after" setting.
+  const owners = await sql<{ user_id: string | null }[]>`select distinct user_id from sessions where ended_at is null`;
+  let closed = 0;
+  for (const { user_id } of owners) {
+    const settings = await getSettings(user_id);
+    const rows = await sql<{ id: string }[]>`
+      update sessions set ended_at = last_event_at, end_reason = 'inactive'
+      where ended_at is null and user_id is not distinct from ${user_id}
+        and last_event_at < now() - make_interval(mins => ${settings.staleAfterMinutes})
+      returning id`;
+    for (const r of rows) await maybeQueueEstimate(r.id);
+    closed += rows.length;
+  }
+  return closed;
 }

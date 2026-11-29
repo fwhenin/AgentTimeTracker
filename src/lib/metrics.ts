@@ -31,6 +31,8 @@ export type SessionRow = {
 };
 
 export type Filter = {
+  /** The tenant. Every query is limited to this user's sessions. */
+  userId: string;
   from: number;
   to: number;
   projectIds?: string[];
@@ -57,7 +59,7 @@ export async function querySessions(f: Filter): Promise<SessionRow[]> {
     join machines m on m.id = s.machine_id
     left join projects p on p.id = s.project_id
     left join estimates e on e.session_id = s.id
-    where s.started_at < ${new Date(f.to)} and s.last_event_at >= ${new Date(f.from)}
+    where s.user_id = ${f.userId} and s.started_at < ${new Date(f.to)} and s.last_event_at >= ${new Date(f.from)}
       ${f.includeExcluded ? sql`` : sql`and s.excluded = false`}
       ${f.unassigned ? sql`and s.project_id is null` : sql``}
       ${f.assignedOnly ? sql`and s.project_id is not null` : sql``}
@@ -93,8 +95,11 @@ async function loadEvents(ids: string[]) {
   return byId;
 }
 
-export async function timelinesFor(sessions: Pick<SessionRow, "id" | "idle_cutoff_minutes" | "ended_at">[]): Promise<Map<string, Timeline>> {
-  const settings = await getSettings();
+export async function timelinesFor(
+  userId: string,
+  sessions: Pick<SessionRow, "id" | "idle_cutoff_minutes" | "ended_at">[],
+): Promise<Map<string, Timeline>> {
+  const settings = await getSettings(userId);
   const events = await loadEvents(sessions.map((s) => s.id));
   const now = Date.now();
   const out = new Map<string, Timeline>();
@@ -114,12 +119,12 @@ export async function timelinesFor(sessions: Pick<SessionRow, "id" | "idle_cutof
   return out;
 }
 
-export async function loadSessionTimelines(ids: string[]): Promise<Timeline[]> {
+export async function loadSessionTimelines(userId: string, ids: string[]): Promise<Timeline[]> {
   if (!ids.length) return [];
   const rows = await sql<{ id: string; idle_cutoff_minutes: number | null; ended_at: Date | null }[]>`
     select s.id, p.idle_cutoff_minutes, s.ended_at from sessions s left join projects p on p.id = s.project_id
-    where s.id = any(${ids}::uuid[])`;
-  const map = await timelinesFor(rows);
+    where s.id = any(${ids}::uuid[]) and s.user_id = ${userId}`;
+  const map = await timelinesFor(userId, rows);
   return ids.map((id) => map.get(id)).filter(Boolean) as Timeline[];
 }
 
@@ -212,10 +217,10 @@ export async function buildReport(
   groupBy: GroupBy,
   pre?: { sessions: SessionRow[]; timelines: Map<string, Timeline> },
 ): Promise<Report & { sessions: SessionRow[]; timelines: Map<string, Timeline> }> {
-  const settings = await getSettings();
+  const settings = await getSettings(f.userId);
   const tz = settings.timezone;
   const sessions = pre?.sessions ?? (await querySessions(f));
-  const timelines = pre?.timelines ?? (await timelinesFor(sessions));
+  const timelines = pre?.timelines ?? (await timelinesFor(f.userId, sessions));
 
   const pieces: Piece[] = [];
   for (const s of sessions) {

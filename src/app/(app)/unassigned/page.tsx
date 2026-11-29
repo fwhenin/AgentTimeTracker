@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { assignSessionAction, createProjectAction } from "@/app/actions";
 import { fmtDate, hm } from "@/lib/format";
@@ -9,11 +10,12 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Unassigned" };
 
 export default async function Unassigned() {
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
-  const sessions = await querySessions({ from: 0, to: Date.now() + 86400_000, unassigned: true });
-  const tls = await timelinesFor(sessions);
-  const { projects, tags } = await lookups();
+  const sessions = await querySessions({ userId: uid,  from: 0, to: Date.now() + 86400_000, unassigned: true });
+  const tls = await timelinesFor(uid, sessions);
+  const { projects, tags } = await lookups(uid);
   const active = projects.filter((p) => !p.archived);
 
   type G = { key: string; kind: "remote" | "path"; label: string; machine?: string; sessions: typeof sessions };

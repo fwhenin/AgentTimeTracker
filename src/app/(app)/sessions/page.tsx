@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { ProjectChip } from "@/components/charts";
 import { list, one, type SP } from "@/lib/filters";
@@ -18,7 +19,8 @@ const RANGES: Record<string, { label: string; days: number }> = {
 
 export default async function Sessions({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const tz = settings.timezone;
   const range = RANGES[one(sp.range) ?? ""] ? (one(sp.range) as string) : "30d";
   const to = Date.now() + HOUR;
@@ -28,9 +30,9 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
   const machineIds = list(sp.machine);
   const q = one(sp.q) ?? "";
   const showExcluded = one(sp.excluded) === "1";
-  const { projects, tags, machines } = await lookups();
-  const sessions = (await querySessions({ from, to, projectIds, tagIds, machineIds, search: q, includeExcluded: showExcluded })).slice(0, 300);
-  const tls = await timelinesFor(sessions);
+  const { projects, tags, machines } = await lookups(uid);
+  const sessions = (await querySessions({ userId: uid,  from, to, projectIds, tagIds, machineIds, search: q, includeExcluded: showExcluded })).slice(0, 300);
+  const tls = await timelinesFor(uid, sessions);
 
   const qs = (patch: Record<string, string>) => {
     const p = new URLSearchParams();

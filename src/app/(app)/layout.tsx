@@ -12,7 +12,9 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   await ensureMigrated();
   const user = await currentUser();
-  const [{ n }] = await sql<{ n: number }[]>`select count(*)::int as n from sessions where project_id is null and excluded = false`;
+  const [{ n }] = user
+    ? await sql<{ n: number }[]>`select count(*)::int as n from sessions where user_id = ${user.uid} and project_id is null and excluded = false`
+    : [{ n: 0 }];
   return (
     <div className="shell">
       <aside className="sidebar">

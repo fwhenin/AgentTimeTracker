@@ -1,3 +1,4 @@
+import { requireUid } from "@/lib/auth";
 import { deleteMachineAction, renameMachineAction, revokeKeyAction, saveSettingsAction } from "@/app/actions";
 import { CodeBox } from "@/components/copy";
 import { NewMachineForm, RotateKeyForm } from "@/components/key-forms";
@@ -12,7 +13,8 @@ export const metadata = { title: "Settings" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<SP> }) {
   const sp = await searchParams;
-  const settings = await getSettings();
+  const uid = await requireUid();
+  const settings = await getSettings(uid);
   const server = appUrl();
   const machines = await sql<
     { id: string; name: string; hostname: string | null; os: string | null; last_seen_at: Date | null; sessions: number; key_id: string | null; prefix: string | null; key_used: Date | null }[]
@@ -21,6 +23,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
       k.id as key_id, k.prefix, k.last_used_at as key_used
     from machines m
     left join lateral (select * from api_keys k where k.machine_id = m.id and k.revoked_at is null order by created_at desc limit 1) k on true
+    where m.user_id = ${uid}
     order by m.created_at`;
   const hasKey = serverKeyConfigured();
 
