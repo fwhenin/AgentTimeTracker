@@ -11,7 +11,7 @@ export type TimelineEvent = {
 };
 
 export type SessionTimeline = {
-  /** Spans where the agent was working on a turn (prompt → stop), minus waits for permission. */
+  /** Spans where the agent was working on a turn (prompt → stop), minus permission waits longer than the idle cutoff. */
   active: Interval[];
   /** Spans where the person was plausibly at the desk: activity with idle gaps over the cutoff removed. */
   attended: Interval[];
@@ -127,7 +127,14 @@ export function computeTimeline(
   }
   if (waitStart !== null) waits.push([waitStart, live ? (opts.now as number) : lastTs]);
 
-  const active = subtract(turns, waits);
+  // A permission wait runs from the prompt to the next event, which is usually the tool
+  // finishing, so it also holds the tool's run time once approved. Hooks can't tell the
+  // two apart. Short waits are mostly the tool working, so they stay agent time; only a
+  // wait longer than the idle cutoff (you were away) comes out.
+  const active = subtract(
+    turns,
+    waits.filter(([a, b]) => b - a > cutoff),
+  );
 
   const joined: Interval[] = [];
   for (let i = 1; i < events.length; i++) {

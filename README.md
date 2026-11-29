@@ -15,7 +15,7 @@ Raw hook events are stored, and every number is worked out from them when you lo
 | Measure | What it means |
 | --- | --- |
 | **Attended** | Wall-clock time with activity: prompts, tool calls, the agent working. Any gap longer than the idle cutoff (15 minutes by default, can be set per project) with no activity is removed. Overlapping sessions are **merged**, so one hour at the desk with three agents running counts as one hour. |
-| **Agent time** | Time from each prompt to the agent finishing (`UserPromptSubmit` → `Stop`), minus time spent waiting on a permission prompt. It is **summed** across sessions, so three agents running for an hour count as three hours. The app also shows the merged figure: how long at least one agent was running. |
+| **Agent time** | Time from each prompt to the agent finishing (`UserPromptSubmit` → `Stop`), minus any permission-prompt wait longer than the idle cutoff. (A hook can't tell waiting for approval from the approved tool running, since both end at the same event, so shorter waits count as agent work.) It is **summed** across sessions, so three agents running for an hour count as three hours. The app also shows the merged figure: how long at least one agent was running. |
 | **Developer-equivalent** | An estimate of how long a developer without an agent would need for the same work. It's based on the session transcript and the git diff, comes with a task breakdown and a rationale, and you can edit it. For daily rows, a session's estimate is split across days by its agent time. |
 
 **Parallelism** is agent time ÷ attended time. A value of 3.0× means three agent-hours for every hour you were at the desk.
@@ -26,7 +26,7 @@ Raw hook events are stored, and every number is worked out from them when you lo
 - **Sessions**: a filterable list. Each session page shows its timeline, raw events, details, the transcript download, its project, and the estimate (edit it, revert it, or run it again).
 - **Unassigned**: sessions that matched no project, grouped by repository or folder. Assigning a group creates a rule, so later sessions match on their own.
 - **Projects**: tags, rules, an idle cutoff override, and this month's sessions.
-- **Reports**: date range, tags, projects, machines, which measures to show, and rows by project per day, day, project, or session. Totals are at the bottom. Setups can be saved as presets, and reports export to CSV and PDF.
+- **Reports**: a dashboard for any date range, with totals, a day-by-day chart, hours by project and by tag, and the session list. Click a day, project or tag to narrow the whole page to it, and click again to clear it. Dates, machines, measures and the export layout (rows by project per day, day, project, or session) sit in a panel above. Setups can be saved as presets, and exports to CSV and PDF follow the current filters. Session PDFs are landscape with wrapped titles.
 - **Settings**: computers and keys with the install command, where estimates run, and the time zone and cutoffs.
 
 Light and dark themes follow the system, and you can switch them by hand. The layout works on a phone.
@@ -105,6 +105,8 @@ curl -fsSL https://<APP_URL>/api/hook/install.mjs -o /tmp/att-install.mjs && nod
 ```
 
 It uses the key saved on that computer and rebuilds each session's prompts, tool calls and turns from the transcript timestamps. Then it uploads the session and its transcript, matches it to a project with the usual rules, and queues an estimate. Options: `--since` and `--until` (local dates), and `--dry-run`. It is safe to run any number of times. A session the tracker already has from that computer, whether tracked live or imported earlier, is left exactly as it is. The check happens in the same database transaction that creates the session. Transcripts changed in the last 10 minutes are skipped, since they may still be in use. Waiting for a permission prompt can't be told apart from agent work in a transcript, so imported agent time can run slightly high.
+
+With one session at a time, agent time is always under attended time, because attended time also holds the minutes between turns when you read, type and review. It only passes attended time when sessions run in parallel.
 
 What the hook sends:
 

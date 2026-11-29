@@ -48,7 +48,7 @@ describe("computeTimeline", () => {
     expect(total(tl.active) / MINUTE).toBe(41);
   });
 
-  it("removes permission waits from active time", () => {
+  it("keeps short permission waits as agent time (they include the approved tool running)", () => {
     const tl = computeTimeline(
       [
         { ts: m(0), type: "UserPromptSubmit" },
@@ -58,8 +58,21 @@ describe("computeTimeline", () => {
       ],
       { idleCutoffMs: cutoff, ended: true },
     );
-    expect(total(tl.active) / MINUTE).toBe(4);
+    expect(total(tl.active) / MINUTE).toBe(10);
     expect(total(tl.attended) / MINUTE).toBe(10);
+  });
+
+  it("removes a permission wait longer than the idle cutoff from agent time", () => {
+    const tl = computeTimeline(
+      [
+        { ts: m(0), type: "UserPromptSubmit" },
+        { ts: m(2), type: "PermissionRequest" },
+        { ts: m(40), type: "PostToolUse" },
+        { ts: m(42), type: "Stop" },
+      ],
+      { idleCutoffMs: cutoff, ended: true },
+    );
+    expect(total(tl.active) / MINUTE).toBe(4);
   });
 
   it("closes an interrupted turn at the last event before the next prompt", () => {

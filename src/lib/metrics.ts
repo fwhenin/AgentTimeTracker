@@ -36,6 +36,8 @@ export type Filter = {
   from: number;
   to: number;
   projectIds?: string[];
+  /** With projectIds: also keep sessions that have no project. Alone: only those. */
+  orUnassigned?: boolean;
   tagIds?: string[];
   machineIds?: string[];
   unassigned?: boolean;
@@ -63,7 +65,11 @@ export async function querySessions(f: Filter): Promise<SessionRow[]> {
       ${f.includeExcluded ? sql`` : sql`and s.excluded = false`}
       ${f.unassigned ? sql`and s.project_id is null` : sql``}
       ${f.assignedOnly ? sql`and s.project_id is not null` : sql``}
-      ${projectIds ? sql`and s.project_id = any(${projectIds}::uuid[])` : sql``}
+      ${
+        projectIds || f.orUnassigned
+          ? sql`and (s.project_id = any(${projectIds ?? []}::uuid[]) ${f.orUnassigned ? sql`or s.project_id is null` : sql``})`
+          : sql``
+      }
       ${machineIds ? sql`and s.machine_id = any(${machineIds}::uuid[])` : sql``}
       ${tagIds ? sql`and s.project_id in (select project_id from project_tags where tag_id = any(${tagIds}::uuid[]))` : sql``}
       ${search ? sql`and (s.title ilike ${search} or s.cwd ilike ${search} or s.git_remote_norm ilike ${search})` : sql``}
@@ -228,6 +234,8 @@ export async function buildReport(
     if (!tl) continue;
     const active = clip(tl.active, f.from, f.to);
     const attended = clip(tl.attended, f.from, f.to);
+    // no time inside the range (a day filter, or a session with a single event): leave it out
+    if (!active.length && !attended.length) continue;
     const est = s.est_hours ?? 0;
     const inRangeShare = tl.activeMs > 0 ? total(active) / tl.activeMs : tl.attendedMs > 0 ? total(attended) / tl.attendedMs : 1;
     if (groupBy === "day" || groupBy === "project-day") {
