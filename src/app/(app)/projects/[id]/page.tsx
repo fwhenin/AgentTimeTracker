@@ -71,7 +71,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           <div className="card-pad stack">
             <p className="hint" style={{ margin: 0 }}>
               Sessions match a git repository first (same repo on any machine), then a folder on a specific machine. Use <code>*</code> in a
-              repository rule to match a whole organisation, like <code>github.com/stack-org/*</code>.
+              repository rule to match a whole organisation, like <code>github.com/acme-org/*</code>.
             </p>
             {rules.length > 0 ? (
               <ul className="tasks">
@@ -104,7 +104,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               </label>
               <label className="field" style={{ gridColumn: "span 2" }}>
                 <span>Repository URL or folder path</span>
-                <input type="text" name="pattern" required placeholder="git@github.com:stack/app.git or C:\\Work\\Stack" />
+                <input type="text" name="pattern" required placeholder="git@github.com:acme/app.git or C:\\Work\\Acme" />
               </label>
               <label className="field">
                 <span>Machine (folders only)</span>

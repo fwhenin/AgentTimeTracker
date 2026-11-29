@@ -39,10 +39,10 @@ function rnd() {
 const pick = (xs) => xs[Math.floor(rnd() * xs.length)];
 
 const REPOS = [
-  { remote: "git@github.com:stack-co/mobile-app.git", win: "C:\\Users\\fred\\code\\mobile-app", mac: "/Users/fred/code/mobile-app" },
-  { remote: "https://github.com/stack-co/billing-api.git", win: "C:\\Users\\fred\\code\\billing-api", mac: "/Users/fred/code/billing-api" },
-  { remote: "git@github.com:fwhenin/homelab.git", win: "C:\\Users\\fred\\homelab", mac: "/Users/fred/homelab" },
-  { remote: null, win: "C:\\Users\\fred\\scratch\\stack-notes", mac: "/Users/fred/scratch/stack-notes" },
+  { remote: "git@github.com:acme-co/mobile-app.git", win: "C:\\Users\\alex\\code\\mobile-app", mac: "/Users/alex/code/mobile-app" },
+  { remote: "https://github.com/acme-co/billing-api.git", win: "C:\\Users\\alex\\code\\billing-api", mac: "/Users/alex/code/billing-api" },
+  { remote: "git@github.com:alex-dev/side-project.git", win: "C:\\Users\\alex\\code\\side-project", mac: "/Users/alex/code/side-project" },
+  { remote: null, win: "C:\\Users\\alex\\scratch\\acme-notes", mac: "/Users/alex/scratch/acme-notes" },
 ];
 const PROMPTS = [
   "Fix the race in the checkout flow when the card is declined",
@@ -53,7 +53,7 @@ const PROMPTS = [
   "Investigate why push notifications are delayed on Android",
   "Add a dark mode toggle to the admin dashboard",
   "Migrate the cron jobs to the new queue worker",
-  "Set up the Traefik route for the new grafana container",
+  "Add rate limiting to the public API",
   "Summarise the meeting notes into tickets",
 ];
 
@@ -91,19 +91,19 @@ async function main() {
   const sub = process.env.SEED_USER_SUB || "local";
   [{ id: uid }] = await sql`insert into users (sub, name) values (${sub}, 'Local user')
     on conflict (sub) do update set sub = excluded.sub returning id`;
-  const desk = await machine("Desktop (Windows)", "FRED-DESKTOP", "win32 10.0.26100");
-  const mac = await machine("MacBook", "freds-mbp.local", "darwin 25.1.0");
-  desk.hostname = "FRED-DESKTOP";
+  const desk = await machine("Desktop (Windows)", "DEV-DESKTOP", "win32 10.0.26100");
+  const mac = await machine("MacBook", "dev-mbp.local", "darwin 25.1.0");
+  desk.hostname = "DEV-DESKTOP";
   desk.os = "win32 10.0.26100";
-  mac.hostname = "freds-mbp.local";
+  mac.hostname = "dev-mbp.local";
   mac.os = "darwin 25.1.0";
 
-  const [stack] = await sql`insert into tags (user_id, name, color) values (${uid}, 'STACK', 'ochre') on conflict (user_id, name) do update set name = excluded.name returning id`;
+  const [acme] = await sql`insert into tags (user_id, name, color) values (${uid}, 'Acme', 'ochre') on conflict (user_id, name) do update set name = excluded.name returning id`;
   const [home] = await sql`insert into tags (user_id, name, color) values (${uid}, 'Personal', 'sage') on conflict (user_id, name) do update set name = excluded.name returning id`;
   const projects = [
-    { name: "STACK Mobile", color: "clay", tag: stack.id, rule: "github.com/stack-co/mobile-app" },
-    { name: "STACK Billing", color: "slate", tag: stack.id, rule: "github.com/stack-co/billing-api" },
-    { name: "Homelab", color: "sage", tag: home.id, rule: "github.com/fwhenin/homelab" },
+    { name: "Acme Mobile", color: "clay", tag: acme.id, rule: "github.com/acme-co/mobile-app" },
+    { name: "Acme Billing", color: "slate", tag: acme.id, rule: "github.com/acme-co/billing-api" },
+    { name: "Side project", color: "sage", tag: home.id, rule: "github.com/alex-dev/side-project" },
   ];
   for (const p of projects) {
     const [row] = await sql`insert into projects (user_id, name, color) values (${uid}, ${p.name}, ${p.color}) returning id`;

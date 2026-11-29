@@ -53,7 +53,7 @@ async function as<T>(uid: string, fn: () => Promise<T>) {
     throw e;
   }
 }
-const ev = (session_id: string, event: string, min: number, remote = "git@github.com:stack-co/app.git") => ({
+const ev = (session_id: string, event: string, min: number, remote = "git@github.com:acme-co/app.git") => ({
   session_id,
   event,
   ts: new Date(Date.UTC(2026, 10, 2, 14, min)).toISOString(),
@@ -109,12 +109,12 @@ describe.skipIf(!url)("tenancy", () => {
   });
 
   it("projects, rules and tags only match and show within one tenant", async () => {
-    await as(alice, () => actions.createTagAction(fd({ name: "STACK", color: "ochre" })));
-    await as(bob, () => actions.createTagAction(fd({ name: "STACK", color: "sage" }))); // same name is fine
+    await as(alice, () => actions.createTagAction(fd({ name: "Acme", color: "ochre" })));
+    await as(bob, () => actions.createTagAction(fd({ name: "Acme", color: "sage" }))); // same name is fine
     const [aliceTag] = (await lookups(alice)).tags;
     await as(alice, () => actions.createProjectAction(fd({ name: "Alice app", color: "clay", tags: aliceTag.id })));
     const [proj] = (await lookups(alice)).projects;
-    await as(alice, () => actions.addRuleAction(fd({ projectId: proj.id, kind: "remote", pattern: "github.com/stack-co/app" })));
+    await as(alice, () => actions.addRuleAction(fd({ projectId: proj.id, kind: "remote", pattern: "github.com/acme-co/app" })));
 
     const [a1] = await querySessions({ userId: alice, ...ALL });
     const [b1] = await querySessions({ userId: bob, ...ALL });
@@ -126,7 +126,7 @@ describe.skipIf(!url)("tenancy", () => {
 
     const lb = await lookups(bob);
     expect(lb.projects).toEqual([]);
-    expect(lb.tags.map((t) => t.name)).toEqual(["STACK"]);
+    expect(lb.tags.map((t) => t.name)).toEqual(["Acme"]);
     expect(lb.tags[0].id).not.toBe(aliceTag.id);
     expect(lb.machines.map((m) => m.name)).toEqual(["Bob laptop"]);
   });
@@ -309,10 +309,10 @@ describe.skipIf(!url)("tenancy", () => {
     expect((await row()).title).toBe("Fix the widget layout");
 
     // a typed title wins over automatic ones, and other users can't rename
-    await as(alice, () => actions.renameSessionAction(fd({ sessionId: s.id, title: "STACK: widget work" })));
+    await as(alice, () => actions.renameSessionAction(fd({ sessionId: s.id, title: "Acme: widget work" })));
     await as(bob, () => actions.renameSessionAction(fd({ sessionId: s.id, title: "hacked" })));
     await saveTitle(s.id, "Automatic");
-    expect(await row()).toMatchObject({ title: "STACK: widget work", title_source: "manual" });
+    expect(await row()).toMatchObject({ title: "Acme: widget work", title_source: "manual" });
     expect((await hookConfig(aliceMachine, alice)).pendingTitles).not.toContain("t1");
 
     // "Generate title" asks for one anyway
@@ -504,7 +504,7 @@ describe.skipIf(!url)("upgrading a single-tenant database", () => {
     await sql`create table schema_migrations (name text primary key, applied_at timestamptz not null default now())`;
     await sql`insert into schema_migrations (name) values ('001_init.sql')`;
     const [m] = await sql`insert into machines (name) values ('Old desktop') returning id`;
-    const [p] = await sql`insert into projects (name) values ('STACK') returning id`;
+    const [p] = await sql`insert into projects (name) values ('Acme') returning id`;
     await sql`insert into tags (name) values ('Client')`;
     await sql`insert into settings (key, value) values ('timezone', '"Asia/Tokyo"')`;
     await sql`insert into sessions (machine_id, session_key, started_at, last_event_at, project_id, assignment)
@@ -512,7 +512,7 @@ describe.skipIf(!url)("upgrading a single-tenant database", () => {
 
     await runMigrations();
     await ensureMigrated();
-    const first = await upsertUser("freddy-sub", null, "Freddy");
+    const first = await upsertUser("first-sub", null, "First");
     const second = await upsertUser("other-sub", null, "Other");
 
     const mine = await querySessions({ userId: first, from: 0, to: Date.now() + 86400_000 });

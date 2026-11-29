@@ -375,7 +375,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               <input type="hidden" name="query" value={reportQuery({ ...p, day: undefined }).replace(/from=[^&]*&to=[^&]*&?/, "")} />
               <label className="field" style={{ flex: 1 }}>
                 <span>Name</span>
-                <input type="text" name="name" placeholder="STACK monthly" required />
+                <input type="text" name="name" placeholder="Acme monthly" required />
               </label>
               <button className="btn" type="submit">
                 Save

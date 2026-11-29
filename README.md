@@ -44,13 +44,7 @@ docker compose pull && docker compose up -d
 
 To update later, run `docker compose pull && docker compose up -d` again. To pin a version, set `ATT_TAG=sha-abc1234` in `.env`.
 
-**If the repository is private**, the image is private too. Either log the homelab in once with a GitHub personal access token (classic) that has the `read:packages` scope:
-
-```bash
-echo <token> | docker login ghcr.io -u fwhenin --password-stdin
-```
-
-or make the package public under GitHub → your profile → Packages → agenttimetracker → Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
+The image is public, so `docker compose pull` needs no login. If you run a private fork, its image is private too: log in once with `docker login ghcr.io` using a GitHub personal access token that has the `read:packages` scope, or make the package public under its Package settings. To build from source instead, swap `image:` for `build: .` in `docker-compose.yml`.
 
 Database migrations run automatically on startup. Live updates are a long-lived HTTP response (`text/event-stream`) with a heartbeat every 15 seconds, so they work through Traefik, Caddy or nginx with default settings. If you've put a compression or buffering middleware in front of the app, make sure it leaves `text/event-stream` alone. Traefik's `compress` middleware already does.
 
@@ -123,7 +117,7 @@ When a session ends, a short title is written for it (3 to 8 words, like a commi
 
 ## How sessions find their project
 
-1. **Git repository rules** come first. Remotes are normalised, so `git@github.com:Stack/App.git` and `https://github.com/stack/app` are the same repository, on either computer. Use `*` to match a whole organisation, for example `github.com/stack-org/*`.
+1. **Git repository rules** come first. Remotes are normalised, so `git@github.com:Acme/App.git` and `https://github.com/acme/app` are the same repository, on either computer. Use `*` to match a whole organisation, for example `github.com/acme-org/*`.
 2. **Folder rules** are the fallback, for folders without a remote. They can apply to one machine or to any machine. Windows paths are matched case-insensitively.
 3. Anything left over goes to **Unassigned**.
 

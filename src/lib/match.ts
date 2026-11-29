@@ -19,8 +19,8 @@ export type SessionLocator = {
 
 /**
  * Normalise a git remote URL so the same repository matches across machines
- * and protocols: "git@github.com:Stack/App.git", "https://u@github.com/stack/app"
- * and "ssh://git@github.com:22/stack/app.git" all become "github.com/stack/app".
+ * and protocols: "git@github.com:Acme/App.git", "https://u@github.com/acme/app"
+ * and "ssh://git@github.com:22/acme/app.git" all become "github.com/acme/app".
  */
 export function normalizeRemote(url: string | null | undefined): string | null {
   if (!url) return null;

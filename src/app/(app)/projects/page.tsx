@@ -37,7 +37,7 @@ export default async function Projects() {
           <div className="eyebrow">Projects <HelpButton /></div>
           <h1>Projects and tags</h1>
           <p className="lede">
-            A project gathers sessions from one or more repositories or folders, on any machine. Tags like “STACK” group projects for reports.
+            A project gathers sessions from one or more repositories or folders, on any machine. Tags like “Acme” group projects for reports.
           </p>
         </div>
         <div className="head-actions">
@@ -66,13 +66,13 @@ export default async function Projects() {
               </ul>
             ) : (
               <p className="muted small" style={{ margin: 0 }}>
-                No tags yet. Tags like “STACK” group projects for reports.
+                No tags yet. Tags like “Acme” group projects for reports.
               </p>
             )}
             <form action={createTagAction} className="stack" style={{ gap: 10, borderTop: "1px solid var(--rule)", paddingTop: 14 }}>
               <label className="field">
                 <span>New tag</span>
-                <input type="text" name="name" required placeholder="e.g. STACK" />
+                <input type="text" name="name" required placeholder="e.g. Acme" />
               </label>
               <SwatchPicker value="ochre" />
               <div>
@@ -86,7 +86,7 @@ export default async function Projects() {
             <form action={createProjectAction} className="stack">
               <label className="field">
                 <span>Name</span>
-                <input type="text" name="name" required placeholder="e.g. STACK mobile app" />
+                <input type="text" name="name" required placeholder="e.g. Acme mobile app" />
               </label>
               <div className="field">
                 <span className="label">Colour</span>
