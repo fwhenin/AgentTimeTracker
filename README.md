@@ -38,7 +38,7 @@ Every page updates live. New sessions, running timers, events, estimates and edi
 Every merge to `main` builds a Docker image (amd64 and arm64) and pushes it to GitHub Container Registry as `ghcr.io/fwhenin/agenttimetracker:latest`, plus a `sha-<commit>` tag. Pushing a `v1.2.3` git tag also publishes `1.2.3` and `1.2`. Pull requests only type-check, test and run `next build`; the image is built on merge.
 
 ```bash
-cp .env.example .env      # fill in APP_URL, SESSION_SECRET, OIDC_* (and optionally ANTHROPIC_API_KEY)
+cp .env.example .env      # fill in APP_URL, SESSION_SECRET, OIDC_* (users add their own Anthropic keys in Settings; ANTHROPIC_API_KEY is an optional shared fallback)
 docker compose pull && docker compose up -d
 ```
 
@@ -131,8 +131,12 @@ Assigning a session by hand always wins over the rules.
 
 Choose where estimates run in **Settings**:
 
-- **On the server:** set `ANTHROPIC_API_KEY`. When a session ends and its transcript has been uploaded, the server asks Claude (default model `claude-opus-5-5`, which you can change) for a structured estimate. The request turns on server-side refusal fallbacks.
+- **On the server:** with an Anthropic API key. Each user adds their own in Settings, and it is used only for their sessions (see below). When a session ends and its transcript has been uploaded, the server asks Claude (default model `claude-opus-5-5`, which you can change) for a structured estimate. The request turns on server-side refusal fallbacks.
 - **On each computer:** no API key needed. After a session ends, the hook runs `claude -p --output-format json --json-schema … --no-session-persistence` in the background, which uses your Claude subscription. It sets an environment variable so the run doesn't trigger the hook again. Estimates that couldn't run, for example because the computer was off, are picked up the next time that computer starts a session.
+
+**API keys per user.** Each user saves their own Anthropic API key in Settings. The server checks it with Anthropic (listing one model, which costs nothing), encrypts it with AES-256-GCM tied to that user's id, and stores it. It is never sent back to the browser: Settings shows only the last four characters, with buttons to check, replace or remove it. Estimates and titles for a user's sessions use that user's key and nobody else's.
+
+`ANTHROPIC_API_KEY` in the environment is an optional fallback for users without a key of their own. `ANTHROPIC_SHARED_KEY_USERS` decides who may use it: `*` (everyone, the default, which is how the app worked before per-user keys), `none`, or a comma-separated list of sign-in emails. The encryption key comes from `SECRETS_KEY`, or is derived from `SESSION_SECRET` if that isn't set. Changing it makes saved keys unreadable, and users then add them again.
 - **Off.**
 
 Under “Who is the developer?” you can change who the estimate is for. Sessions that never send `SessionEnd` (a terminal closed, or a laptop asleep) are closed after 60 minutes of silence and estimated then.

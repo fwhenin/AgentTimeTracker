@@ -48,16 +48,16 @@ export async function saveSettings(userId: string, patch: Partial<AppSettings>) 
   }
 }
 
-export function serverKeyConfigured() {
-  return !!process.env.ANTHROPIC_API_KEY;
-}
-
 export function appUrl(): string {
   return (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
 }
 
 /** Settings of whoever owns a session (estimates and sweeps run outside a signed-in request). */
 export async function sessionOwnerSettings(sessionId: string): Promise<AppSettings> {
+  return getSettings(await sessionOwner(sessionId));
+}
+
+export async function sessionOwner(sessionId: string): Promise<string | null> {
   const [row] = await sql<{ user_id: string | null }[]>`select user_id from sessions where id = ${sessionId}`;
-  return getSettings(row?.user_id ?? null);
+  return row?.user_id ?? null;
 }

@@ -12,6 +12,7 @@ import { ensureMigrated } from "@/lib/migrate";
 import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
 import { HELP_PAGES } from "@/lib/help";
+import { checkAnthropicKey, deleteUserApiKey, looksLikeAnthropicKey, recordKeyCheck, resolveApiKey, saveUserApiKey } from "@/lib/api-keys";
 
 /** Signed-in user's id. Every write below is limited to rows that user owns. */
 async function guard() {
@@ -123,6 +124,38 @@ export async function saveSettingsAction(fd: FormData) {
   });
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
+}
+
+// ---------- your Anthropic API key ----------
+// The key is write-only from the browser: these actions accept it, check it, encrypt it
+// and store it. Nothing ever sends it back; pages only see its last four characters.
+
+export async function saveApiKeyAction(fd: FormData) {
+  const uid = await guard();
+  const k = str(fd, "apiKey").replace(/\s+/g, "");
+  if (!looksLikeAnthropicKey(k)) redirect("/settings?key=format#api-key");
+  const check = await checkAnthropicKey(k);
+  if (check && !check.ok) redirect("/settings?key=rejected#api-key");
+  await saveUserApiKey(uid, k, check);
+  revalidatePath("/", "layout");
+  redirect(`/settings?key=${check ? "saved" : "unchecked"}#api-key`);
+}
+
+export async function removeApiKeyAction() {
+  const uid = await guard();
+  await deleteUserApiKey(uid);
+  revalidatePath("/", "layout");
+  redirect("/settings?key=removed#api-key");
+}
+
+export async function checkApiKeyAction() {
+  const uid = await guard();
+  const r = await resolveApiKey(uid);
+  if (!r || r.source !== "user") redirect("/settings#api-key");
+  const check = await checkAnthropicKey(r.key);
+  if (check) await recordKeyCheck(uid, check.ok ? null : check.error);
+  revalidatePath("/settings");
+  redirect(`/settings?key=${!check ? "unreachable" : check.ok ? "ok" : "rejected-stored"}#api-key`);
 }
 
 // ---------- tags ----------

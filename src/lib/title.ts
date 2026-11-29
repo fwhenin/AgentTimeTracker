@@ -1,10 +1,10 @@
 import zlib from "node:zlib";
-import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { z } from "zod";
 import { sql } from "./db";
 import { condenseTranscript } from "./estimate";
-import { sessionOwnerSettings } from "./settings";
+import { getSettings, sessionOwner, sessionOwnerSettings } from "./settings";
+import { anthropicFor } from "./api-keys";
 
 /**
  * Session titles, kept apart from estimates: both run when a session ends, and
@@ -99,12 +99,13 @@ async function drain() {
 }
 
 async function runServerTitle(sessionId: string) {
-  if (!process.env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY is not set on the server");
-  const settings = await sessionOwnerSettings(sessionId);
+  const owner = await sessionOwner(sessionId);
+  const client = await anthropicFor(owner);
+  const settings = await getSettings(owner);
   const prompt = await buildTitlePrompt(sessionId);
   if (!prompt) throw new Error("No transcript uploaded for this session yet");
   await markTitle(sessionId, "running");
-  const res = await new Anthropic().beta.messages.parse({
+  const res = await client.beta.messages.parse({
     model: settings.estimateModel || "claude-opus-5-5",
     max_tokens: 2000,
     betas: ["server-side-fallback-2026-07-01"],
