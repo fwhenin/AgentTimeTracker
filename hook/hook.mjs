@@ -17,13 +17,15 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.1.0";
+const VERSION = "0.1.1";
 const DIR = process.env.ATT_HOME || path.join(os.homedir(), ".agent-time-tracker");
 const STATE = path.join(DIR, "state");
 const SPOOL = path.join(DIR, "spool.jsonl");
 const LOG = path.join(DIR, "hook.log");
 const SELF = fileURLToPath(import.meta.url);
 const UPLOAD_EVERY_MS = 10 * 60_000;
+// The installer registers these synchronously (Claude Code waits for them), so keep them short.
+const SYNC_EVENTS = new Set(["SessionStart", "UserPromptSubmit", "Stop", "StopFailure", "SessionEnd"]);
 
 function log(...args) {
   try {
@@ -218,7 +220,7 @@ async function hookMain() {
   let res = null;
   try {
     for (let i = 0; i < batch.length; i += 500) {
-      res = await api(cfg, "POST", "/api/ingest/events", { events: batch.slice(i, i + 500) }, { timeoutMs: 5000 });
+      res = await api(cfg, "POST", "/api/ingest/events", { events: batch.slice(i, i + 500) }, { timeoutMs: SYNC_EVENTS.has(name) ? 2500 : 5000 });
     }
   } catch (e) {
     if (e.status === 400) {
