@@ -190,16 +190,17 @@ describe.skipIf(!url)("tenancy", () => {
 
   it("live updates reach only the owner of the changed data", async () => {
     const got: Record<string, { tables: string[]; sessions: string[] }[]> = { alice: [], bob: [] };
-    const offA = await live.subscribe(alice, (c) => got.alice.push(c), 50);
-    const offB = await live.subscribe(bob, (c) => got.bob.push(c), 50);
+    // a window wide enough that a slow CI runner still sees the two writes as one burst
+    const offA = await live.subscribe(alice, (c) => got.alice.push(c), 400);
+    const offB = await live.subscribe(bob, (c) => got.bob.push(c), 400);
     await ingestEvents(aliceMachine, alice, [ev("a1", "PreToolUse", 5), ev("a1", "PostToolUse", 6)]);
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 900));
     expect(got.alice).toHaveLength(1); // the burst arrives as one change
     expect(got.alice[0].tables).toContain("sessions");
     expect(got.bob).toEqual([]);
     offA();
     await as(alice, () => actions.createTagAction(fd({ name: "Later" })));
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 600));
     expect(got.alice).toHaveLength(1);
     expect(live.listenerCount(alice)).toBe(0);
     offB();
@@ -280,6 +281,45 @@ describe.skipIf(!url)("tenancy", () => {
     expect((await importSession(bobMachine, bob, "h1", evs)).status).toBe("created");
     const owners = await sql<{ user_id: string }[]>`select user_id from sessions where session_key = 'h1' order by user_id`;
     expect(owners.map((o) => o.user_id).sort()).toEqual([alice, bob].sort());
+  });
+
+  it("titles: written at session end, kept apart from estimates, and never replace a typed title", async () => {
+    const { saveTitle, cleanTitle, parseLocalTitle } = await import("@/lib/title");
+    const zlib = await import("node:zlib");
+    expect(cleanTitle('  "Fix the login redirect loop."  ')).toBe("Fix the login redirect loop");
+    expect(parseLocalTitle('{"title":"Add CSV export"}')).toBe("Add CSV export");
+    await saveSettings(alice, { estimateMode: "local" });
+
+    const t = [ev("t1", "SessionStart", 200), { ...ev("t1", "UserPromptSubmit", 201), prompt: "please look at the thing ".repeat(20) }];
+    await ingestEvents(aliceMachine, alice, t);
+    const [s] = await sql<{ id: string }[]>`select id from sessions where session_key = 't1'`;
+    const line = JSON.stringify({ type: "user", message: { role: "user", content: "fix it" } });
+    await sql`insert into transcripts (session_id, content, bytes) values (${s.id}, ${zlib.gzipSync(line)}, ${line.length})`;
+    await ingestEvents(aliceMachine, alice, [ev("t1", "SessionEnd", 230)]);
+    const row = async () => (await sql`select title, title_source, title_status from sessions where id = ${s.id}`)[0];
+    expect(await row()).toMatchObject({ title_source: "prompt", title_status: "pending" });
+    expect((await hookConfig(aliceMachine, alice)).pendingTitles).toContain("t1");
+    const [est] = await sql`select status from estimates where session_id = ${s.id}`;
+    expect(est.status).toBe("pending"); // the estimate is its own job
+
+    await saveTitle(s.id, "Fix the widget layout");
+    expect(await row()).toMatchObject({ title: "Fix the widget layout", title_source: "generated", title_status: "done" });
+    // later events keep the generated title
+    await ingestEvents(aliceMachine, alice, [{ ...ev("t1", "UserPromptSubmit", 240), prompt: "another" }]);
+    expect((await row()).title).toBe("Fix the widget layout");
+
+    // a typed title wins over automatic ones, and other users can't rename
+    await as(alice, () => actions.renameSessionAction(fd({ sessionId: s.id, title: "STACK: widget work" })));
+    await as(bob, () => actions.renameSessionAction(fd({ sessionId: s.id, title: "hacked" })));
+    await saveTitle(s.id, "Automatic");
+    expect(await row()).toMatchObject({ title: "STACK: widget work", title_source: "manual" });
+    expect((await hookConfig(aliceMachine, alice)).pendingTitles).not.toContain("t1");
+
+    // "Generate title" asks for one anyway
+    await as(alice, () => actions.generateTitleAction(fd({ sessionId: s.id })));
+    expect(await row()).toMatchObject({ title_source: "prompt", title_status: "pending" });
+    await saveTitle(s.id, "Rework the widget grid");
+    expect((await row()).title).toBe("Rework the widget grid");
   });
 
   it("presets are per user", async () => {

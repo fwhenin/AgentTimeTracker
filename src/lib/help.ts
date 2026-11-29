@@ -30,7 +30,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     points: [
       "The timeline shows when the agent was working and when it was waiting for you.",
       "Details shows the computer, folder and project. Change the project there.",
-      "Actions lets you exclude the session from reports or redo its developer estimate.",
+      "Actions lets you rename it, write a new short title, redo its developer estimate, or exclude it from reports.",
     ],
   },
   unassigned: {

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { sql } from "./db";
 import { maybeQueueEstimate } from "./estimate";
 import { HookEvent, ingestEvents } from "./ingest";
+import { maybeQueueTitle } from "./title";
 
 /**
  * History import: a past session rebuilt from a Claude Code transcript on the
@@ -39,6 +40,9 @@ export async function importSession(machineId: string, userId: string | null, ke
     select s.id, t.session_id is not null as has_transcript
     from sessions s left join transcripts t on t.session_id = s.id
     where s.machine_id = ${machineId} and s.session_key = ${key}`;
-  if (createdId) await maybeQueueEstimate(createdId);
+  if (createdId) {
+    await maybeQueueTitle(createdId);
+    await maybeQueueEstimate(createdId);
+  }
   return { status: createdId ? "created" : "exists", needsTranscript: !s?.has_transcript };
 }

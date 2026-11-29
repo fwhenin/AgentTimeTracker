@@ -17,7 +17,7 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.1.1";
+const VERSION = "0.1.2";
 const DIR = process.env.ATT_HOME || path.join(os.homedir(), ".agent-time-tracker");
 const STATE = path.join(DIR, "state");
 const SPOOL = path.join(DIR, "spool.jsonl");
@@ -241,8 +241,9 @@ async function hookMain() {
     st.lastUpload = now;
   }
   if (c.estimateMode === "local") {
-    if (name === "SessionEnd") tasks.push({ kind: "estimate", session_id: id });
+    if (name === "SessionEnd") tasks.push({ kind: "title", session_id: id }, { kind: "estimate", session_id: id });
     if (name === "SessionStart" || name === "SessionEnd") {
+      for (const k of c.pendingTitles || []) if (k !== id) tasks.push({ kind: "title", session_id: k });
       for (const k of c.pendingEstimates || []) if (k !== id) tasks.push({ kind: "estimate", session_id: k });
     }
   }
@@ -346,6 +347,31 @@ async function estimate(cfg, sessionKey, model) {
   }
 }
 
+/** A short session title, generated the same way as the estimate (separate prompt and result). */
+async function title(cfg, sessionKey, model) {
+  let p;
+  try {
+    p = await api(cfg, "GET", `/api/ingest/title-prompt?session_id=${encodeURIComponent(sessionKey)}`, undefined, { timeoutMs: 60_000 });
+  } catch (e) {
+    if (e.status !== 409) log("title prompt unavailable", sessionKey, e.message);
+    return;
+  }
+  const prompt = `${p.system}\n\n${p.user}\n\nRespond with only the JSON object, no other text.`;
+  try {
+    let r = await runClaude(cfg, prompt, p.schema, model);
+    let parsed = parseClaudeOutput(r.out);
+    if (!parsed && /json-schema|unknown option/i.test(r.err)) {
+      r = await runClaude(cfg, prompt, null, model);
+      parsed = parseClaudeOutput(r.out);
+    }
+    if (!parsed) throw new Error(`no usable output: ${(r.out || r.err).slice(0, 500)}`);
+    await api(cfg, "POST", "/api/ingest/title", { session_id: sessionKey, result: parsed.result });
+  } catch (e) {
+    log("local title failed", sessionKey, e);
+    await api(cfg, "POST", "/api/ingest/title", { session_id: sessionKey, error: String(e.message || e).slice(0, 2000) }).catch(() => {});
+  }
+}
+
 function parseClaudeOutput(out) {
   let j;
   try {
@@ -364,6 +390,7 @@ function parseClaudeOutput(out) {
   if (j && j.structured_output) return { result: j.structured_output, model };
   if (j && typeof j.result === "string") return { result: j.result, model };
   if (j && typeof j.hours === "number") return { result: j, model };
+  if (j && typeof j.title === "string") return { result: j, model };
   return null;
 }
 
@@ -387,6 +414,7 @@ async function workerMain(arg) {
   const cfg = config();
   const uploads = task.tasks.filter((t) => t.kind === "upload");
   const estimates = [...new Set(task.tasks.filter((t) => t.kind === "estimate").map((t) => t.session_id))];
+  const titles = [...new Set(task.tasks.filter((t) => t.kind === "title").map((t) => t.session_id))];
   for (const t of uploads) {
     try {
       await upload(cfg, t);
@@ -394,8 +422,10 @@ async function workerMain(arg) {
       log("upload failed", t.session_id, e.message);
     }
   }
-  if (estimates.length) {
+  if (titles.length || estimates.length) {
+    // titles first: they're quick and show up in the list right away
     await withLock("estimate", async () => {
+      for (const k of titles) await title(cfg, k, task.model);
       for (const k of estimates) await estimate(cfg, k, task.model);
     });
   }
