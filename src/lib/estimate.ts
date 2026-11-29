@@ -44,7 +44,7 @@ export const ESTIMATE_JSON_SCHEMA = {
 };
 
 export const DEFAULT_GUIDANCE =
-  "Estimate for an experienced professional developer who knows the language and framework but is not already deeply familiar with this codebase. " +
+  "Estimate for an experienced professional developer who knows the language and framework and is already deeply familiar with this codebase. " +
   "Include the time they would realistically spend reading code, designing, writing, debugging, testing and reviewing their own changes. " +
   "Do not include meetings or waiting on other people.";
 
@@ -162,8 +162,9 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
       ended_at: Date | null;
       content: Buffer | null;
       user_id: string;
+      project_guidance: string | null;
     }[]
-  >`select s.id, s.user_id, s.cwd, s.git_remote_norm, s.git_branch, s.diff_stats, p.name as project_name, s.started_at, s.ended_at, t.content
+  >`select s.id, s.user_id, p.estimate_guidance as project_guidance, s.cwd, s.git_remote_norm, s.git_branch, s.diff_stats, p.name as project_name, s.started_at, s.ended_at, t.content
     from sessions s left join projects p on p.id = s.project_id left join transcripts t on t.session_id = s.id
     where s.id = ${sessionId}`;
   const s = rows[0];
@@ -182,7 +183,7 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
     "Judge the work by what was actually achieved (the final changes), not by how many attempts the agent made. " +
     "Be realistic rather than generous: small edits are minutes, not hours. Express all numbers in hours (0.25 = 15 minutes). " +
     "Developer profile: " +
-    (settings.estimateGuidance || DEFAULT_GUIDANCE);
+    (s.project_guidance || settings.estimateGuidance || DEFAULT_GUIDANCE);
 
   const user = [
     `Project: ${s.project_name ?? "unassigned"}`,

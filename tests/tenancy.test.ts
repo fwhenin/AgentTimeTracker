@@ -216,6 +216,29 @@ describe.skipIf(!url)("tenancy", () => {
     expect((await getSettings(alice)).introsSeen).toEqual([]);
   });
 
+  it("estimates use the project's developer profile, then the user's, then the default", async () => {
+    const { buildEstimatePrompt, DEFAULT_GUIDANCE } = await import("@/lib/estimate");
+    const zlib = await import("node:zlib");
+    const [s] = await sql<{ id: string }[]>`select id from sessions where user_id = ${alice} limit 1`;
+    const line = JSON.stringify({ type: "user", message: { role: "user", content: "fix the bug" } });
+    await sql`insert into transcripts (session_id, content, bytes) values (${s.id}, ${zlib.gzipSync(line)}, ${line.length})
+      on conflict (session_id) do nothing`;
+    const [proj] = await sql<{ id: string }[]>`insert into projects (user_id, name) values (${alice}, 'Guided') returning id`;
+    await sql`update sessions set project_id = ${proj.id} where id = ${s.id}`;
+    await saveSettings(alice, { estimateGuidance: "" });
+    expect((await buildEstimatePrompt(s.id))!.system).toContain(DEFAULT_GUIDANCE);
+    await saveSettings(alice, { estimateGuidance: "A junior developer." });
+    expect((await buildEstimatePrompt(s.id))!.system).toContain("A junior developer.");
+    await as(alice, () =>
+      actions.updateProjectAction(fd({ projectId: proj.id, name: "Guided", estimateGuidance: "A staff engineer on this team." })).catch(() => {}),
+    );
+    // bob can't change alice's project
+    await as(bob, () => actions.updateProjectAction(fd({ projectId: proj.id, name: "x", estimateGuidance: "hacked" })).catch(() => {}));
+    const sys = (await buildEstimatePrompt(s.id))!.system;
+    expect(sys).toContain("A staff engineer on this team.");
+    expect(sys).not.toContain("A junior developer.");
+  });
+
   it("presets are per user", async () => {
     await as(alice, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=a" })));
     await as(bob, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=b" })));

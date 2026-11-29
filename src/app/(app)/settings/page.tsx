@@ -179,7 +179,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             <label className="field">
               <span>Who is the “developer”?</span>
               <textarea name="estimateGuidance" rows={3} defaultValue={settings.estimateGuidance} placeholder={DEFAULT_GUIDANCE} />
-              <span className="hint">Guides every estimate. Leave empty for the default shown.</span>
+              <span className="hint">Guides every estimate. A project can set its own. Leave empty for the default shown.</span>
             </label>
             <label className="check">
               <input type="checkbox" name="uploadTranscripts" defaultChecked={settings.uploadTranscripts} /> Upload session transcripts (needed for

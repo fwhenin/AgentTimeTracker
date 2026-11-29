@@ -167,7 +167,8 @@ export async function updateProjectAction(fd: FormData) {
   const cutoffRaw = str(fd, "idleCutoffMinutes");
   const cutoff = cutoffRaw ? Math.round(Number(cutoffRaw)) : null;
   await sql`update projects set name = ${str(fd, "name").slice(0, 100) || "Untitled"}, color = ${swatch(str(fd, "color"))},
-    idle_cutoff_minutes = ${cutoff && cutoff >= 1 && cutoff <= 480 ? cutoff : null}, notes = ${str(fd, "notes") || null}
+    idle_cutoff_minutes = ${cutoff && cutoff >= 1 && cutoff <= 480 ? cutoff : null}, notes = ${str(fd, "notes") || null},
+    estimate_guidance = ${str(fd, "estimateGuidance").slice(0, 2000) || null}
     where id = ${id} and user_id = ${uid}`;
   await sql`delete from project_tags where project_id = ${id}`;
   for (const t of await ownTags(uid, fd)) await sql`insert into project_tags (project_id, tag_id) values (${id}, ${t}) on conflict do nothing`;

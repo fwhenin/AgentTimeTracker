@@ -54,7 +54,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     body: "Time for one project, and the rules that pull sessions into it.",
     points: [
       "Rules match a git remote (wildcards allowed) or a folder path on one computer.",
-      "Set an idle cutoff here if this project needs a different one than the default.",
+      "Set an idle cutoff or a developer profile here if this project needs different ones than Settings.",
     ],
   },
   reports: {

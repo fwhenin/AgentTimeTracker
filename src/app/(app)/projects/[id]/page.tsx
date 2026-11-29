@@ -10,6 +10,7 @@ import { fmtDate, hm } from "@/lib/format";
 import { lookups } from "@/lib/lookups";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
+import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import { dayStart, monthRange } from "@/lib/time";
 import { HelpButton } from "@/components/help";
 
@@ -22,8 +23,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const uid = await requireUid();
   const settings = await getSettings(uid);
   const tz = settings.timezone;
-  const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; archived_at: Date | null }[]>`
-    select id, name, color, idle_cutoff_minutes, notes, archived_at from projects where id = ${id} and user_id = ${uid}`;
+  const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; estimate_guidance: string | null; archived_at: Date | null }[]>`
+    select id, name, color, idle_cutoff_minutes, notes, estimate_guidance, archived_at from projects where id = ${id} and user_id = ${uid}`;
   if (!p) notFound();
   const { tags, machines, projects } = await lookups(uid);
   const me = projects.find((x) => x.id === id);
@@ -147,6 +148,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
               <span>Idle cutoff (minutes)</span>
               <input type="number" name="idleCutoffMinutes" min={1} max={480} defaultValue={p.idle_cutoff_minutes ?? ""} placeholder={`Default: ${settings.idleCutoffMinutes}`} />
               <span className="hint">Gaps longer than this with no prompt or agent activity don’t count as attended time. Leave empty to use the default.</span>
+            </label>
+            <label className="field">
+              <span>Developer profile for estimates</span>
+              <textarea name="estimateGuidance" rows={3} defaultValue={p.estimate_guidance ?? ""} placeholder={settings.estimateGuidance || DEFAULT_GUIDANCE} />
+              <span className="hint">Who the developer-time estimate is for, for this project only. Leave empty to use the one in Settings (shown).</span>
             </label>
             <label className="field">
               <span>Notes</span>
