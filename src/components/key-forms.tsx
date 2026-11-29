@@ -3,30 +3,9 @@
 import { useActionState, useState } from "react";
 import { createMachineAction, newKeyAction, type KeyState } from "@/app/actions";
 import { CodeBox } from "./copy";
+import { importCommands, installCommands, updateCommands } from "@/lib/commands";
 
-export function installCommands(server: string, key: string) {
-  return {
-    unix: `curl -fsSL ${server}/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --key ${key}`,
-    windows: `irm ${server}/api/hook/install.mjs -OutFile $env:TEMP\\att-install.mjs; node $env:TEMP\\att-install.mjs --key ${key}`,
-  };
-}
-
-/** Hook update for a computer that already has a key: keeps config.json, refreshes the hook. */
-export function updateCommands(server: string) {
-  return {
-    unix: `curl -fsSL ${server}/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --update`,
-    windows: `irm ${server}/api/hook/install.mjs -OutFile $env:TEMP\\att-install.mjs; node $env:TEMP\\att-install.mjs --update`,
-  };
-}
-
-/** Past sessions from ~/.claude/projects on a computer that already has a key. Safe to re-run. */
-export function importCommands(server: string, since: string) {
-  const range = since ? ` --since ${since}` : "";
-  return {
-    unix: `curl -fsSL ${server}/api/hook/install.mjs -o /tmp/att-install.mjs && node /tmp/att-install.mjs --import${range}`,
-    windows: `irm ${server}/api/hook/install.mjs -OutFile $env:TEMP\\att-install.mjs; node $env:TEMP\\att-install.mjs --import${range}`,
-  };
-}
+export { importCommands, installCommands, updateCommands };
 
 function OsCommands({ cmds, children }: { cmds: { unix: string; windows: string }; children?: React.ReactNode }) {
   const [os, setOs] = useState<"unix" | "windows">(() =>

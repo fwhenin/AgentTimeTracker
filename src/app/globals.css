@@ -1914,3 +1914,29 @@ details.summary-card > summary .title {
     display: none;
   }
 }
+
+/* ---------- hook update banner ---------- */
+
+.update-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 14px 11px 16px;
+  margin-bottom: 22px;
+  border: 1px solid color-mix(in srgb, var(--agent) 35%, var(--rule));
+  background: var(--agent-soft);
+  border-radius: var(--radius);
+  font-size: 14px;
+  color: var(--ink);
+}
+.update-banner > div {
+  flex: 1;
+  min-width: 200px;
+}
+.update-banner .dot {
+  --k: var(--agent);
+}
+a.badge {
+  text-decoration: none;
+}

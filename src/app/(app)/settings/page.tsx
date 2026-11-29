@@ -8,6 +8,7 @@ import type { SP } from "@/lib/filters";
 import { relTime } from "@/lib/format";
 import { appUrl, getSettings } from "@/lib/settings";
 import { keyStatus } from "@/lib/api-keys";
+import { LATEST_HOOK_VERSION, hookOutdated } from "@/lib/hook-version";
 import { HelpButton, ResetIntrosButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
@@ -19,8 +20,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const settings = await getSettings(uid);
   const server = appUrl();
   const machines = await sql<
-    { id: string; name: string; hostname: string | null; os: string | null; last_seen_at: Date | null; sessions: number; key_id: string | null; prefix: string | null; key_used: Date | null }[]
-  >`select m.id, m.name, m.hostname, m.os, m.last_seen_at,
+    { id: string; name: string; hostname: string | null; os: string | null; last_seen_at: Date | null; hook_version: string | null; sessions: number; key_id: string | null; prefix: string | null; key_used: Date | null }[]
+  >`select m.id, m.name, m.hostname, m.os, m.last_seen_at, m.hook_version,
       (select count(*)::int from sessions s where s.machine_id = m.id) as sessions,
       k.id as key_id, k.prefix, k.last_used_at as key_used
     from machines m
@@ -80,6 +81,18 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
                           </button>
                         </form>
                         <div className="sub">{[m.hostname, m.os].filter(Boolean).join(" · ") || "Not connected yet"}</div>
+                        {m.last_seen_at && (
+                          <div className="sub">
+                            Hook {m.hook_version ?? "version unknown"}{" "}
+                            {hookOutdated(m.hook_version) ? (
+                              <a className="badge" href="#update-hook">
+                                update to {LATEST_HOOK_VERSION}
+                              </a>
+                            ) : (
+                              <span className="badge green">up to date</span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td>
                         {m.prefix ? (
@@ -123,7 +136,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             </div>
           )}
           <NewMachineForm server={server} />
-          <details className="disclose">
+          <details className="disclose" id="update-hook" open={machines.some((m) => m.last_seen_at && hookOutdated(m.hook_version))}>
             <summary className="small">Update the hook on a computer</summary>
             <div style={{ marginTop: 10 }}>
               <UpdateSnippet server={server} />

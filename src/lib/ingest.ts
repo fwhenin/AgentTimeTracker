@@ -5,7 +5,9 @@ import { maybeQueueEstimate } from "./estimate";
 import { maybeQueueTitle } from "./title";
 import { matchRule, normalizeRemote } from "./match";
 import { loadRules } from "./projects";
-import { getSettings } from "./settings";
+import { appUrl, getSettings } from "./settings";
+import { LATEST_HOOK_VERSION, hookOutdated } from "./hook-version";
+import { commandFor, updateCommands } from "./commands";
 
 export const HookEvent = z.object({
   session_id: z.string().min(1).max(200),
@@ -126,7 +128,26 @@ export async function ingestEvents(
 }
 
 /** What the hook needs to know after each call. */
-export async function hookConfig(machineId: string, userId: string | null) {
+/** Only the hook's own events route calls this, so installer and import requests don't count. */
+export async function recordHookVersion(machineId: string, version: string | null) {
+  await sql`update machines set hook_version = ${version}, hook_version_at = now()
+    where id = ${machineId} and (hook_version is distinct from ${version} or hook_version_at is null or hook_version_at < now() - interval '1 hour')`;
+}
+
+/** What the hook needs to tell the person when it is out of date (it prints this when a session starts). */
+export function hookUpdateInfo(version: string | null, os: string | null) {
+  if (!hookOutdated(version)) return null;
+  const command = commandFor(updateCommands(appUrl()), os);
+  return {
+    current: version,
+    latest: LATEST_HOOK_VERSION,
+    command,
+    message: `Agent Time Tracker: the hook on this computer is out of date (${version ?? "unknown version"}, latest ${LATEST_HOOK_VERSION}). Update it with: ${command}`,
+  };
+}
+
+export async function hookConfig(machineId: string, userId: string | null, version: string | null = LATEST_HOOK_VERSION) {
+  const [mc] = await sql<{ os: string | null }[]>`select os from machines where id = ${machineId}`;
   const settings = await getSettings(userId);
   const pendingTitles =
     settings.estimateMode === "local"
@@ -154,6 +175,7 @@ export async function hookConfig(machineId: string, userId: string | null) {
     localModel: settings.localClaudeModel || null,
     pendingEstimates: pending,
     pendingTitles,
+    hookUpdate: hookUpdateInfo(version, mc?.os ?? null),
   };
 }
 

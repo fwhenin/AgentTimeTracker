@@ -411,6 +411,38 @@ describe.skipIf(!url)("tenancy", () => {
     await as(alice, () => actions.removeApiKeyAction());
     expect(await keys.resolveApiKey(alice)).toBeNull();
   });
+  it("remembers each computer's hook version and tells an old hook to update", async () => {
+    const { POST } = await import("@/app/api/ingest/events/route");
+    const { LATEST_HOOK_VERSION } = await import("@/lib/hook-version");
+    const send = async (headers: Record<string, string>) => {
+      const res = await POST(
+        new Request("http://x/api/ingest/events", {
+          method: "POST",
+          headers: { authorization: `Bearer ${aliceKey}`, "content-type": "application/json", ...headers },
+          body: JSON.stringify({ events: [{ ...ev("hv1", "SessionStart", 0), host: { hostname: "a", os: "win32 10.0" } }] }),
+        }),
+      );
+      expect(res.status).toBe(200);
+      const [m] = await sql<{ hook_version: string | null }[]>`select hook_version from machines where id = ${aliceMachine}`;
+      return { body: await res.json(), version: m.hook_version };
+    };
+    const old = await send({ "user-agent": "agent-time-tracker-hook/0.1.2" });
+    expect(old.version).toBe("0.1.2");
+    expect(old.body.config.hookUpdate).toMatchObject({ current: "0.1.2", latest: LATEST_HOOK_VERSION });
+    expect(old.body.config.hookUpdate.command).toContain("irm "); // Windows computer
+    expect(old.body.config.hookUpdate.message).toContain("out of date");
+
+    const none = await send({ "user-agent": "curl/8" });
+    expect(none.version).toBeNull(); // no version counts as old
+    expect(none.body.config.hookUpdate.current).toBeNull();
+
+    const fresh = await send({ "x-att-hook-version": LATEST_HOOK_VERSION });
+    expect(fresh.version).toBe(LATEST_HOOK_VERSION);
+    expect(fresh.body.config.hookUpdate).toBeNull();
+    // Bob's computer is untouched
+    const [b] = await sql<{ hook_version: string | null }[]>`select hook_version from machines where id = ${bobMachine}`;
+    expect(b.hook_version).toBeNull();
+  });
 });
 
 describe.skipIf(!url)("upgrading a single-tenant database", () => {
