@@ -2,6 +2,8 @@ import Link from "next/link";
 import { BrandMark } from "@/components/icons";
 import { SideNav, SidebarToggle, TabBar } from "@/components/nav";
 import { LiveUpdates } from "@/components/live";
+import { PageIntro } from "@/components/help";
+import { getSettings } from "@/lib/settings";
 import { UserMenu } from "@/components/theme";
 import { currentUser } from "@/lib/auth";
 import { cookies } from "next/headers";
@@ -20,6 +22,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         coalesce(bool_or(ended_at is null), false) as running
       from sessions where user_id = ${user.uid}`
     : [{ n: 0, running: false }];
+  const { introsSeen } = await getSettings(user?.uid ?? null);
   const collapsed = (await cookies()).get("att_nav")?.value === "collapsed";
   const name = user?.name || user?.email || "Signed in";
   return (
@@ -44,13 +47,18 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <header className="topbar">
           <Link href="/" className="brand">
             <BrandMark className="brand-mark" />
-            <span className="brand-name">Agent Time <em>Tracker</em></span>
+            <span className="brand-name">
+              Agent Time <em>Tracker</em>
+            </span>
           </Link>
           <div className="topbar-end">
             <UserMenu name={name} signOut={!authDisabled()} placement="down" />
           </div>
         </header>
-        <main className="main">{children}</main>
+        <main className="main">
+          <PageIntro seen={introsSeen} />
+          {children}
+        </main>
       </div>
       <TabBar unassigned={n} />
     </div>

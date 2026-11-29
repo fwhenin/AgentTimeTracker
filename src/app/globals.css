@@ -1588,3 +1588,67 @@ details.disclose[open] summary::before {
   align-self: center;
   margin: 0;
 }
+
+/* ---------- page intros ---------- */
+
+.help-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  margin-left: 6px;
+  padding: 0;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--ink-3);
+  font: 600 11px/1 var(--font-body);
+  letter-spacing: 0;
+  vertical-align: 1px;
+  cursor: pointer;
+}
+.help-btn:hover {
+  color: var(--ink);
+  border-color: var(--ink-3);
+}
+.help-btn:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.intro {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+  margin-bottom: 24px;
+  padding: 16px 18px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--agent);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.intro h2 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.intro p {
+  margin: 0;
+  color: var(--ink-2);
+  max-width: 70ch;
+}
+.intro ul {
+  margin: 10px 0 0;
+  padding-left: 18px;
+  color: var(--ink-2);
+  font-size: 14px;
+  max-width: 70ch;
+}
+.intro li + li {
+  margin-top: 4px;
+}
+@media (max-width: 600px) {
+  .intro {
+    flex-direction: column;
+  }
+}

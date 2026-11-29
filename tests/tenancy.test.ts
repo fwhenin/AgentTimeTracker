@@ -205,6 +205,17 @@ describe.skipIf(!url)("tenancy", () => {
     offB();
   });
 
+  it("page intros are dismissed per user and can be shown again", async () => {
+    expect((await getSettings(alice)).introsSeen).toEqual([]);
+    await as(alice, () => actions.dismissIntroAction("dashboard"));
+    await as(alice, () => actions.dismissIntroAction("dashboard"));
+    await as(alice, () => actions.dismissIntroAction("not-a-page"));
+    expect((await getSettings(alice)).introsSeen).toEqual(["dashboard"]);
+    expect((await getSettings(bob)).introsSeen).toEqual([]);
+    await as(alice, () => actions.resetIntrosAction());
+    expect((await getSettings(alice)).introsSeen).toEqual([]);
+  });
+
   it("presets are per user", async () => {
     await as(alice, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=a" })));
     await as(bob, () => actions.savePresetAction(fd({ name: "Monthly", query: "from=b" })));

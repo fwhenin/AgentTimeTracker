@@ -10,6 +10,7 @@ import { lookups } from "@/lib/lookups";
 import { buildReport, type Group } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { monthRange } from "@/lib/time";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Reports" };
@@ -63,7 +64,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Reports</div>
+          <div className="eyebrow">Reports <HelpButton /></div>
           <h1>
             {fmtDayKey(p.from, { month: "short", day: "numeric", year: "numeric" })} – {fmtDayKey(p.to, { month: "short", day: "numeric", year: "numeric" })}
           </h1>

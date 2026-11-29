@@ -8,6 +8,7 @@ import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { dayKey, dayStart, daysInRange, monthRange } from "@/lib/time";
 import { sql } from "@/lib/db";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Dashboard</div>
+          <div className="eyebrow">Dashboard <HelpButton /></div>
           <h1>{fmtMonth(month)}</h1>
           <p className="lede">
             {t.sessions ? (

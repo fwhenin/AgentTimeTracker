@@ -5,6 +5,7 @@ import { fmtDate, hm } from "@/lib/format";
 import { lookups } from "@/lib/lookups";
 import { querySessions, timelinesFor } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Unassigned" };
@@ -38,7 +39,7 @@ export default async function Unassigned() {
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Unassigned</div>
+          <div className="eyebrow">Unassigned <HelpButton /></div>
           <h1>Sessions without a project</h1>
           <p className="lede">
             Grouped by git repository, or by folder when there is no repository. Assigning a group creates a rule, so the same work on either

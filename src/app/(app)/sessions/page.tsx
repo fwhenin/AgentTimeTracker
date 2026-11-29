@@ -7,6 +7,7 @@ import { lookups } from "@/lib/lookups";
 import { querySessions, timelinesFor } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { HOUR, dayKey, dayStart } from "@/lib/time";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Sessions" };
@@ -56,7 +57,7 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Sessions</div>
+          <div className="eyebrow">Sessions <HelpButton /></div>
           <h1>Every agent session</h1>
           <p className="lede">Open a session to see its timeline, assign it to a project, or review the developer-time estimate.</p>
         </div>

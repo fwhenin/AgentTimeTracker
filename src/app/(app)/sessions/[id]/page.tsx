@@ -11,6 +11,7 @@ import { lookups } from "@/lib/lookups";
 import { timelinesFor } from "@/lib/metrics";
 import { getSettings, serverKeyConfigured } from "@/lib/settings";
 import { dayKey } from "@/lib/time";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 
@@ -106,6 +107,7 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               day: "numeric",
               year: "numeric",
             })}
+            <HelpButton />
           </div>
           <h1 style={{ overflowWrap: "anywhere" }}>{s.title || "Untitled session"}</h1>
           <div className="row" style={{ marginTop: 10 }}>

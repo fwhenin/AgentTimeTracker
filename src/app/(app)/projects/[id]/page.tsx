@@ -11,6 +11,7 @@ import { lookups } from "@/lib/lookups";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { dayStart, monthRange } from "@/lib/time";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,7 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
         <div>
           <div className="eyebrow">
             <Link href="/projects">Projects</Link>
+            <HelpButton />
           </div>
           <h1>
             <span className="chip" style={{ ["--swatch" as string]: `var(--sw-${p.color})`, border: 0, background: "none", padding: 0, marginRight: 8 }}>

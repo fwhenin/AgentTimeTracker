@@ -11,6 +11,7 @@ import { lookups } from "@/lib/lookups";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { dayStart, monthRange } from "@/lib/time";
+import { HelpButton } from "@/components/help";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Projects" };
@@ -33,7 +34,7 @@ export default async function Projects() {
     <>
       <div className="page-head">
         <div>
-          <div className="eyebrow">Projects</div>
+          <div className="eyebrow">Projects <HelpButton /></div>
           <h1>Projects and tags</h1>
           <p className="lede">
             A project gathers sessions from one or more repositories or folders, on any machine. Tags like “STACK” group projects for reports.
