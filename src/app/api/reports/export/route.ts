@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
   }
   const uid = me.uid;
   const settings = await getSettings(uid);
-  const p = parseReportParams(sp, settings.timezone);
+  const p = parseReportParams(sp, settings.timezone, { showCost: settings.showCost });
   const rep = await buildReport(reportFilter(uid, p, settings.timezone), p.group);
   const name = p.day ? `agent-time_${p.day}` : `agent-time_${p.from}_${p.to}`;
   if (sp.format === "pdf") {

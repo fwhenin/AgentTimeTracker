@@ -5,7 +5,9 @@ import { BreakdownBars, MonthBars, ProjectChip, type BreakdownRow } from "@/comp
 import { Icon } from "@/components/icons";
 import { sql } from "@/lib/db";
 import { UNASSIGNED, currentMonth, one, parseReportParams, reportFilter, reportQuery, type Measure, type ReportParams, type SP } from "@/lib/filters";
-import { fmtDate, fmtDayKey, fmtMonth, fmtTime, hm, hours, ratio } from "@/lib/format";
+import { fmtDate, fmtDayKey, fmtMonth, fmtTime, hm, hours, ratio, usd } from "@/lib/format";
+import { TokenCell, TokenPanel } from "@/components/tokens";
+import { loadUsage, tokensAll } from "@/lib/usage";
 import { lookups } from "@/lib/lookups";
 import { buildReport, querySessions, timelinesFor, type Group, type SessionRow } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
@@ -15,8 +17,9 @@ import { HelpButton } from "@/components/help";
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Reports" };
 
-const MEASURE_LABEL: Record<Measure, string> = { attended: "Attended", agent: "Agent time", dev: "Developer-equivalent" };
-const SORTS = ["started", "attended", "agent", "dev"] as const;
+const MEASURE_LABEL: Record<Measure, string> = { attended: "Attended", agent: "Agent time", dev: "Developer-equivalent", tokens: "Tokens", cost: "API cost (est.)" };
+const MEASURE_SWATCH: Record<Measure, string> = { attended: "attended", agent: "agent", dev: "dev", tokens: "tokens", cost: "tokens" };
+const SORTS = ["started", "attended", "agent", "dev", "tokens"] as const;
 type Sort = (typeof SORTS)[number];
 const GROUP_LABEL = { "project-day": "project per day", day: "day", project: "project", session: "session" } as const;
 
@@ -29,13 +32,19 @@ function toggle(list: string[], v: string) {
   return list.includes(v) ? list.filter((x) => x !== v) : [...list, v];
 }
 
-function Cells({ r, measures }: { r: Pick<Group, "attendedMs" | "agentMs" | "devHours">; measures: Measure[] }) {
+function Cells({ r, measures }: { r: Pick<Group, "attendedMs" | "agentMs" | "devHours" | "tokens">; measures: Measure[] }) {
   return (
     <>
       {measures.includes("attended") && <td className="r">{hours(r.attendedMs)}</td>}
       {measures.includes("agent") && <td className="r">{hours(r.agentMs)}</td>}
       {measures.includes("agent") && measures.includes("attended") && <td className="r muted">{ratio(r.agentMs, r.attendedMs)}×</td>}
       {measures.includes("dev") && <td className="r">{r.devHours.toFixed(2)}</td>}
+      {measures.includes("tokens") && (
+        <td className="r">
+          <TokenCell t={r.tokens} />
+        </td>
+      )}
+      {measures.includes("cost") && <td className="r">{usd(r.tokens.costUsd)}</td>}
     </>
   );
 }
@@ -45,7 +54,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const uid = await requireUid();
   const settings = await getSettings(uid);
   const tz = settings.timezone;
-  const p = parseReportParams(sp, tz);
+  const p = parseReportParams(sp, tz, { showCost: settings.showCost });
   const sortParam = one(sp.sort);
   const sort: Sort = (SORTS as readonly string[]).includes(sortParam ?? "") ? (sortParam as Sort) : "started";
   const query = reportQuery(p);
@@ -57,15 +66,17 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const projectTags = new Map(projects.map((x) => [x.id, x.tag_ids]));
   const all = await querySessions(reportFilter(uid, { ...p, tags: [], projects: [], day: undefined }, tz));
   const timelines = await timelinesFor(uid, all);
+  const fRange = reportFilter(uid, { ...p, day: undefined }, tz);
+  const usage = await loadUsage(uid, all.map((s) => s.id), fRange.from, fRange.to, tz);
   const hasTag = (s: SessionRow, ids: string[]) => !!s.project_id && ids.some((t) => projectTags.get(s.project_id as string)?.includes(t));
   const inProjects = (s: SessionRow) => !p.projects.length || (s.project_id ? p.projects.includes(s.project_id) : p.projects.includes(UNASSIGNED));
   const inTags = (s: SessionRow) => !p.tags.length || hasTag(s, p.tags);
   const pick = (skip: { projects?: boolean; tags?: boolean } = {}) => ({
     sessions: all.filter((s) => (skip.projects || inProjects(s)) && (skip.tags || inTags(s))),
     timelines,
+    usage,
   });
   const fDay = reportFilter(uid, p, tz);
-  const fRange = reportFilter(uid, { ...p, day: undefined }, tz);
   const filtered = pick();
   const rep = await buildReport(fDay, p.group, filtered);
   const perSession = p.group === "session" ? rep : await buildReport(fDay, "session", filtered);
@@ -73,7 +84,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const byProject = await buildReport(fDay, "project", pick({ projects: true }));
   const tagPool = pick({ tags: true }).sessions;
   const byTag = await Promise.all(
-    tags.map(async (tg) => ({ tg, m: (await buildReport(fDay, "project", { sessions: tagPool.filter((s) => hasTag(s, [tg.id])), timelines })).totals })),
+    tags.map(async (tg) => ({ tg, m: (await buildReport(fDay, "project", { sessions: tagPool.filter((s) => hasTag(s, [tg.id])), timelines, usage })).totals })),
   );
   const dayTotals = p.group === "project-day" ? (await buildReport(fDay, "day", filtered)).rows : [];
 
@@ -85,7 +96,13 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
     { label: "This month", ...monthRange(month) },
     { label: fmtMonth(shift(month, -1)), ...monthRange(shift(month, -1)) },
   ];
-  const measureCols = (m.includes("attended") ? 1 : 0) + (m.includes("agent") ? 1 : 0) + (m.includes("agent") && m.includes("attended") ? 1 : 0) + (m.includes("dev") ? 1 : 0);
+  const measureCols =
+    (m.includes("attended") ? 1 : 0) +
+    (m.includes("agent") ? 1 : 0) +
+    (m.includes("agent") && m.includes("attended") ? 1 : 0) +
+    (m.includes("dev") ? 1 : 0) +
+    (m.includes("tokens") ? 1 : 0) +
+    (m.includes("cost") ? 1 : 0);
   const projectHref = (id: string | null | undefined) => href({ projects: toggle(p.projects, id ?? UNASSIGNED) });
   const dayHref = (d: string) => href({ day: p.day === d ? undefined : d });
 
@@ -137,7 +154,9 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           ? b.r.agentMs - a.r.agentMs
           : sort === "dev"
             ? b.r.devHours - a.r.devHours
-            : b.s.started_at.getTime() - a.s.started_at.getTime(),
+            : sort === "tokens"
+              ? tokensAll(b.r.tokens) - tokensAll(a.r.tokens)
+              : b.s.started_at.getTime() - a.s.started_at.getTime(),
     );
   const LIMIT = 25;
   const showAll = one(sp.all) === "1" || sessionRows.length <= LIMIT + 5;
@@ -312,7 +331,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                   {(Object.keys(MEASURE_LABEL) as Measure[]).map((k) => (
                     <label key={k}>
                       <input type="checkbox" name="measures" value={k} defaultChecked={m.includes(k)} />
-                      <span className="chip" style={{ ["--swatch" as string]: `var(--${k})` }}>
+                      <span className="chip" style={{ ["--swatch" as string]: `var(--${MEASURE_SWATCH[k]})` }}>
                         <span className="sw" />
                         {MEASURE_LABEL[k]}
                       </span>
@@ -431,6 +450,16 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
         </div>
       </section>
 
+      {(m.includes("tokens") || m.includes("cost")) && (
+        <div className="section">
+          <TokenPanel
+            t={t.tokens}
+            showCost={m.includes("cost")}
+            note={p.day ? "replies on this day" : "replies inside the range"}
+          />
+        </div>
+      )}
+
       <div className="section grid-2 report-charts">
         <section className="card card-pad">
           <div className="section-head">
@@ -487,7 +516,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
           </div>
         ) : (
           <div className="table-wrap">
-            <table className="ledger sessions-table">
+            <table className={`ledger sessions-table${measureCols >= 5 ? " many" : ""}`}>
               <thead>
                 <tr>
                   <SortTh k="started">Started</SortTh>
@@ -496,6 +525,8 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                   {m.includes("attended") && <SortTh k="attended" short="Att.">Attended h</SortTh>}
                   {m.includes("agent") && <SortTh k="agent" short="Agent">Agent h</SortTh>}
                   {m.includes("dev") && <SortTh k="dev" short="Dev">Dev-equiv. h</SortTh>}
+                  {m.includes("tokens") && <SortTh k="tokens" short="Tok.">Tokens</SortTh>}
+                  {m.includes("cost") && <th className="r">API cost</th>}
                 </tr>
               </thead>
               <tbody>
@@ -522,6 +553,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                     {m.includes("attended") && <td className="r">{hours(r.attendedMs)}</td>}
                     {m.includes("agent") && <td className="r">{hours(r.agentMs)}</td>}
                     {m.includes("dev") && <td className="r">{s.est_hours == null ? <span className="muted" title="Not estimated yet">–</span> : r.devHours.toFixed(2)}</td>}
+                    {m.includes("tokens") && (
+                      <td className="r">
+                        <TokenCell t={r.tokens} />
+                      </td>
+                    )}
+                    {m.includes("cost") && <td className="r">{usd(r.tokens.costUsd)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -535,6 +572,12 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                   {m.includes("attended") && <td className="r">{hours(t.attendedMs)}</td>}
                   {m.includes("agent") && <td className="r">{hours(t.agentMs)}</td>}
                   {m.includes("dev") && <td className="r">{t.devHours.toFixed(2)}</td>}
+                  {m.includes("tokens") && (
+                    <td className="r">
+                      <TokenCell t={t.tokens} />
+                    </td>
+                  )}
+                  {m.includes("cost") && <td className="r">{usd(t.tokens.costUsd)}</td>}
                 </tr>
               </tfoot>
             </table>
@@ -572,6 +615,8 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                   {m.includes("agent") && <th className="r">Agent h</th>}
                   {m.includes("agent") && m.includes("attended") && <th className="r">Agent ÷ att.</th>}
                   {m.includes("dev") && <th className="r">Dev-equiv. h</th>}
+                  {m.includes("tokens") && <th className="r">Tokens</th>}
+                  {m.includes("cost") && <th className="r">API cost</th>}
                 </tr>
               </thead>
               {p.group === "project-day" ? (

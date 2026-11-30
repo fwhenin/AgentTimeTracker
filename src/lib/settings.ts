@@ -1,5 +1,6 @@
 import { sql } from "./db";
 import { ensureMigrated } from "./migrate";
+import { DEFAULT_PRICES, type PriceRow } from "./usage";
 
 export type EstimateMode = "server" | "local" | "off";
 
@@ -16,6 +17,10 @@ export type AppSettings = {
   estimateGuidance: string;
   /** Pages whose intro panel the user has dismissed. */
   introsSeen: string[];
+  /** Your own API price table for the cost estimate; null uses the built-in list prices. */
+  tokenPrices: PriceRow[] | null;
+  /** Show what the tokens would cost on the API next to the counts. */
+  showCost: boolean;
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -28,7 +33,14 @@ export const DEFAULT_SETTINGS: AppSettings = {
   staleAfterMinutes: 60,
   estimateGuidance: "",
   introsSeen: [],
+  tokenPrices: null,
+  showCost: true,
 };
+
+/** The price table the cost estimate uses. */
+export function priceTable(s: Pick<AppSettings, "tokenPrices">): PriceRow[] {
+  return s.tokenPrices?.length ? s.tokenPrices : DEFAULT_PRICES;
+}
 
 export async function getSettings(userId: string | null): Promise<AppSettings> {
   await ensureMigrated();
@@ -43,6 +55,11 @@ export async function saveSettings(userId: string, patch: Partial<AppSettings>) 
   await ensureMigrated();
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) continue;
+    // null means "back to the default"
+    if (value === null) {
+      await sql`delete from settings where user_id = ${userId} and key = ${key}`;
+      continue;
+    }
     await sql`insert into settings (user_id, key, value) values (${userId}, ${key}, ${sql.json(value as never)})
       on conflict (user_id, key) do update set value = excluded.value`;
   }

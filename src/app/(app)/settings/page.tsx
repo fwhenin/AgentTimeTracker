@@ -1,13 +1,24 @@
 import Link from "next/link";
 import { requireUid } from "@/lib/auth";
-import { checkApiKeyAction, deleteMachineAction, removeApiKeyAction, renameMachineAction, revokeKeyAction, saveApiKeyAction, saveSettingsAction } from "@/app/actions";
+import {
+  checkApiKeyAction,
+  deleteMachineAction,
+  removeApiKeyAction,
+  renameMachineAction,
+  resetPricesAction,
+  revokeKeyAction,
+  saveApiKeyAction,
+  savePricesAction,
+  saveSettingsAction,
+} from "@/app/actions";
 import { CodeBox } from "@/components/copy";
 import { ImportSnippet, NewMachineForm, RotateKeyForm, UpdateSnippet } from "@/components/key-forms";
 import { sql } from "@/lib/db";
 import { DEFAULT_GUIDANCE } from "@/lib/estimate";
 import type { SP } from "@/lib/filters";
 import { relTime } from "@/lib/format";
-import { appUrl, getSettings } from "@/lib/settings";
+import { appUrl, getSettings, priceTable } from "@/lib/settings";
+import { priceFor } from "@/lib/usage";
 import { keyStatus } from "@/lib/api-keys";
 import { LATEST_HOOK_VERSION, hookOutdated } from "@/lib/hook-version";
 import { HelpButton, ResetIntrosButton } from "@/components/help";
@@ -20,6 +31,9 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const uid = await requireUid();
   const settings = await getSettings(uid);
   const server = appUrl();
+  const prices = priceTable(settings);
+  const seenModels = await sql<{ model: string }[]>`select distinct model from token_usage where user_id = ${uid} and model is not null`;
+  const unpriced = seenModels.map((r) => r.model).filter((m) => !priceFor(m, prices)).sort();
   const machines = await sql<
     { id: string; name: string; hostname: string | null; os: string | null; last_seen_at: Date | null; hook_version: string | null; sessions: number; key_id: string | null; prefix: string | null; key_used: Date | null }[]
   >`select m.id, m.name, m.hostname, m.os, m.last_seen_at, m.hook_version,
@@ -310,6 +324,91 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <button className="btn primary" type="submit">
             Save settings
           </button>
+        </div>
+      </form>
+
+      <form action={savePricesAction} className="card section" id="prices">
+        <div className="card-head">
+          <div>
+            <h2>Tokens and API cost</h2>
+            <div className="sub">
+              Token counts come from the transcripts on each computer. The cost is what the same tokens would cost on the Anthropic API, in US dollars per million
+              tokens. A Claude subscription is billed differently, so treat it as a yardstick.
+            </div>
+          </div>
+        </div>
+        <div className="card-pad stack">
+          <label className="check">
+            <input type="checkbox" name="showCost" defaultChecked={settings.showCost} /> Show the estimated API cost next to token counts
+          </label>
+          {unpriced.length > 0 && (
+            <div className="callout small">
+              No price yet for {unpriced.map((m, i) => (
+                <span key={m}>
+                  {i > 0 && ", "}
+                  <span className="mono">{m}</span>
+                </span>
+              ))}
+              . Add a row for it below; its tokens are left out of the cost until then.
+            </div>
+          )}
+          <input type="hidden" name="rows" value={prices.length + 3} />
+          <details className="disclose" open={unpriced.length > 0 || !!settings.tokenPrices}>
+            <summary>
+              Price table, {prices.length} models{settings.tokenPrices ? ", changed by you" : ", API list prices"}
+            </summary>
+          <div className="table-wrap" style={{ marginTop: 10 }}>
+            <table className="ledger price-table">
+              <thead>
+                <tr>
+                  <th>Model id starts with</th>
+                  <th className="r">Input</th>
+                  <th className="r">Output</th>
+                  <th className="r">Cache write 5 min</th>
+                  <th className="r">Cache write 1 h</th>
+                  <th className="r">Cache read</th>
+                </tr>
+              </thead>
+              <tbody>
+                {[...prices, null, null, null].map((p, i) => (
+                  <tr key={i}>
+                    <td>
+                      <input type="text" name={`model_${i}`} defaultValue={p?.model ?? ""} placeholder={p ? undefined : "claude-…"} className="mono" aria-label="Model id prefix" />
+                    </td>
+                    {(
+                      [
+                        ["input", p?.input],
+                        ["output", p?.output],
+                        ["cw5", p?.cacheWrite5m],
+                        ["cw1", p?.cacheWrite1h],
+                        ["cr", p?.cacheRead],
+                      ] as const
+                    ).map(([k, v]) => (
+                      <td key={k} className="r">
+                        <input type="number" name={`${k}_${i}`} defaultValue={v ?? ""} step="any" min={0} aria-label={k} />
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="hint" style={{ margin: 0 }}>
+            The longest matching prefix wins, so <span className="mono">claude-opus-4</span> covers dated ids like <span className="mono">claude-opus-4-20250514</span> while{" "}
+            <span className="mono">claude-opus-4-8</span> has its own row. Clear a model to remove its row. Left empty, cache prices follow the usual multiples of the input
+            price (1.25×, 2× and 0.1×). {settings.tokenPrices ? "You have changed this table." : "These are the API list prices from November 2026."}
+          </p>
+          </details>
+          <div className="row">
+            <button className="btn primary" type="submit">
+              Save prices
+            </button>
+            {settings.tokenPrices && (
+              <button className="btn" type="submit" formAction={resetPricesAction} formNoValidate>
+                Reset to list prices
+              </button>
+            )}
+          </div>
         </div>
       </form>
 

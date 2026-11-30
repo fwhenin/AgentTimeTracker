@@ -1,6 +1,7 @@
 import { sql } from "./db";
 import { ensureMigrated } from "./migrate";
-import { getSettings } from "./settings";
+import { getSettings, priceTable } from "./settings";
+import { addUsage, emptyTokens, loadUsage, sumTokens, type TokenTotals, type UsageRow } from "./usage";
 import { MINUTE, clip, computeTimeline, dayKey, nextDayStart, total, union, type Interval } from "./time";
 
 export type SessionRow = {
@@ -28,6 +29,9 @@ export type SessionRow = {
   est_status: string | null;
   est_source: string | null;
   est_edited: boolean | null;
+  /** The whole session's tokens (not limited to a date range): everything read, and output. */
+  tok_in: number;
+  tok_out: number;
 };
 
 export type Filter = {
@@ -56,11 +60,17 @@ export async function querySessions(f: Filter): Promise<SessionRow[]> {
     select s.id, s.session_key, s.machine_id, m.name as machine_name, s.cwd, s.git_remote_norm, s.git_branch,
       s.project_id, p.name as project_name, p.color as project_color, p.idle_cutoff_minutes, s.assignment,
       s.started_at, s.last_event_at, s.ended_at, s.end_reason, s.title, s.prompt_count, s.tool_count, s.excluded,
-      e.hours as est_hours, e.status as est_status, e.source as est_source, e.edited as est_edited
+      e.hours as est_hours, e.status as est_status, e.source as est_source, e.edited as est_edited,
+      coalesce(u.tok_in, 0) as tok_in, coalesce(u.tok_out, 0) as tok_out
     from sessions s
     join machines m on m.id = s.machine_id
     left join projects p on p.id = s.project_id
     left join estimates e on e.session_id = s.id
+    left join lateral (
+      select sum(input_tokens + cache_write_5m_tokens + cache_write_1h_tokens + cache_read_tokens)::float8 as tok_in,
+        sum(output_tokens)::float8 as tok_out
+      from token_usage where session_id = s.id
+    ) u on true
     where s.user_id = ${f.userId} and s.started_at < ${new Date(f.to)} and s.last_event_at >= ${new Date(f.from)}
       ${f.includeExcluded ? sql`` : sql`and s.excluded = false`}
       ${f.unassigned ? sql`and s.project_id is null` : sql``}
@@ -148,6 +158,8 @@ export type Measures = {
   /** Sessions in the estimate total that have no estimate yet. */
   unestimated: number;
   sessions: number;
+  /** Tokens of the replies that fall inside the range, with the estimated API cost. */
+  tokens: TokenTotals;
 };
 
 export type Group = Measures & {
@@ -178,7 +190,7 @@ type Piece = {
 };
 
 function emptyMeasures(): Measures {
-  return { attendedMs: 0, agentMs: 0, agentMergedMs: 0, devHours: 0, unestimated: 0, sessions: 0 };
+  return { attendedMs: 0, agentMs: 0, agentMergedMs: 0, devHours: 0, unestimated: 0, sessions: 0, tokens: emptyTokens() };
 }
 
 function measure(pieces: Piece[]): Measures {
@@ -218,15 +230,26 @@ function splitByDay(intervals: Interval[], tz: string): Map<string, Interval[]> 
   return out;
 }
 
+export type Prepared = { sessions: SessionRow[]; timelines: Map<string, Timeline>; usage?: UsageRow[] };
+
 export async function buildReport(
   f: Filter,
   groupBy: GroupBy,
-  pre?: { sessions: SessionRow[]; timelines: Map<string, Timeline> },
-): Promise<Report & { sessions: SessionRow[]; timelines: Map<string, Timeline> }> {
+  pre?: Prepared,
+): Promise<Report & { sessions: SessionRow[]; timelines: Map<string, Timeline>; usage: UsageRow[] }> {
   const settings = await getSettings(f.userId);
   const tz = settings.timezone;
+  const prices = priceTable(settings);
   const sessions = pre?.sessions ?? (await querySessions(f));
   const timelines = pre?.timelines ?? (await timelinesFor(f.userId, sessions));
+  // Usage loaded for a wider range (the reports page loads once and cross-filters) is cut
+  // to this filter's days, which line up with its from/to.
+  const ids = new Set(sessions.map((s) => s.id));
+  const firstDay = dayKey(f.from, tz);
+  const lastDay = dayKey(f.to - 1, tz);
+  const usage = (pre?.usage ?? (await loadUsage(f.userId, [...ids], f.from, f.to, tz))).filter(
+    (u) => ids.has(u.sessionId) && u.day >= firstDay && u.day <= lastDay,
+  );
 
   const pieces: Piece[] = [];
   for (const s of sessions) {
@@ -271,16 +294,44 @@ export async function buildReport(
   }
 
   const rows: Group[] = [];
+  const rowByKey = new Map<string, Group>();
   for (const [key, list] of groups) {
     const s = list[0].session;
-    rows.push({
+    const g: Group = {
       key,
       day: list[0].day,
       projectId: s.project_id,
       projectName: s.project_name ?? "Unassigned",
       projectColor: s.project_color,
       ...measure(list),
-    });
+    };
+    rows.push(g);
+    rowByKey.set(key, g);
+  }
+
+  // tokens go to the day each reply was written
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const totalTokens = emptyTokens();
+  for (const u of usage) {
+    const s = byId.get(u.sessionId) as SessionRow;
+    const proj = s.project_id ?? "unassigned";
+    const key = groupBy === "day" ? u.day : groupBy === "project" ? proj : groupBy === "session" ? s.id : `${u.day}|${proj}`;
+    let g = rowByKey.get(key);
+    if (!g) {
+      // replies on a day the session had no tracked time (rare: the reply ended right at midnight)
+      g = {
+        key,
+        day: groupBy === "day" || groupBy === "project-day" ? u.day : undefined,
+        projectId: s.project_id,
+        projectName: s.project_name ?? "Unassigned",
+        projectColor: s.project_color,
+        ...emptyMeasures(),
+      };
+      rows.push(g);
+      rowByKey.set(key, g);
+    }
+    addUsage(g.tokens, u, prices);
+    addUsage(totalTokens, u, prices);
   }
   rows.sort((a, b) => {
     if (groupBy === "day") return (a.day as string).localeCompare(b.day as string);
@@ -298,5 +349,7 @@ export async function buildReport(
   let attendedSummedByProjectMs = 0;
   for (const v of byProject.values()) attendedSummedByProjectMs += total(union(v));
 
-  return { rows, totals: measure(pieces), attendedSummedByProjectMs, timezone: tz, sessions, timelines };
+  const totals = measure(pieces);
+  sumTokens(totals.tokens, totalTokens);
+  return { rows, totals, attendedSummedByProjectMs, timezone: tz, sessions, timelines, usage };
 }

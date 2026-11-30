@@ -13,6 +13,7 @@ import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
 import { HELP_PAGES } from "@/lib/help";
 import { log } from "@/lib/log";
+import { DEFAULT_PRICES, type PriceRow } from "@/lib/usage";
 import { checkAnthropicKey, deleteUserApiKey, looksLikeAnthropicKey, recordKeyCheck, resolveApiKey, saveUserApiKey } from "@/lib/api-keys";
 
 /** Signed-in user's id. Every write below is limited to rows that user owns. */
@@ -130,6 +131,48 @@ export async function saveSettingsAction(fd: FormData) {
   log.info("settings saved", { userId: uid, mode: ["server", "local", "off"].includes(mode) ? mode : undefined, idle_cutoff_minutes: cutoff, stale_after_minutes: stale, timezone: validTz });
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
+}
+
+// ---------- token prices ----------
+
+export async function savePricesAction(fd: FormData) {
+  const uid = await guard();
+  const rows = Number(str(fd, "rows")) || 0;
+  const num = (k: string) => {
+    const v = Number(str(fd, k));
+    return Number.isFinite(v) && v >= 0 && v < 100_000 ? v : null;
+  };
+  const table: PriceRow[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.min(rows, 200); i++) {
+    const model = str(fd, `model_${i}`).trim().toLowerCase().slice(0, 120);
+    if (!model || seen.has(model)) continue;
+    const input = num(`input_${i}`);
+    const output = num(`output_${i}`);
+    if (input == null || output == null) continue;
+    seen.add(model);
+    table.push({
+      model,
+      input,
+      output,
+      cacheWrite5m: num(`cw5_${i}`) ?? input * 1.25,
+      cacheWrite1h: num(`cw1_${i}`) ?? input * 2,
+      cacheRead: num(`cr_${i}`) ?? input * 0.1,
+    });
+  }
+  const same = JSON.stringify(table) === JSON.stringify(DEFAULT_PRICES);
+  await saveSettings(uid, { showCost: fd.get("showCost") === "on", tokenPrices: same || !table.length ? null : table });
+  log.info("token prices saved", { userId: uid, rows: table.length, custom: !same && table.length > 0 });
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1#prices");
+}
+
+export async function resetPricesAction() {
+  const uid = await guard();
+  await saveSettings(uid, { tokenPrices: null });
+  log.info("token prices reset", { userId: uid });
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1#prices");
 }
 
 // ---------- your Anthropic API key ----------

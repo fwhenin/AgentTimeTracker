@@ -12,8 +12,10 @@ export function one(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
 }
 
-export const MEASURES = ["attended", "agent", "dev"] as const;
+export const MEASURES = ["attended", "agent", "dev", "tokens", "cost"] as const;
 export type Measure = (typeof MEASURES)[number];
+/** Shown when a link names no measures. The cost estimate is opt-in. */
+export const DEFAULT_MEASURES: Measure[] = ["attended", "agent", "dev", "tokens"];
 
 export type ReportParams = {
   from: string;
@@ -37,7 +39,7 @@ export function currentMonth(tz: string) {
   return dayKey(Date.now(), tz).slice(0, 7);
 }
 
-export function parseReportParams(sp: SP, tz: string): ReportParams {
+export function parseReportParams(sp: SP, tz: string, opts: { showCost?: boolean } = {}): ReportParams {
   const month = one(sp.month) || currentMonth(tz);
   const r = monthRange(month);
   const from = one(sp.from) && /^\d{4}-\d{2}-\d{2}$/.test(one(sp.from) as string) ? (one(sp.from) as string) : r.from;
@@ -51,7 +53,7 @@ export function parseReportParams(sp: SP, tz: string): ReportParams {
     tags: ids(sp.tags),
     projects: list(sp.projects).filter((x) => x === UNASSIGNED || UUID.test(x)),
     machines: ids(sp.machines),
-    measures: measures.length ? measures : [...MEASURES],
+    measures: measures.length ? measures : opts.showCost ? [...DEFAULT_MEASURES, "cost"] : [...DEFAULT_MEASURES],
     group: g === "day" || g === "project" || g === "session" || g === "project-day" ? g : "project-day",
     includeUnassigned: list(sp.unassigned).length === 0 || list(sp.unassigned).includes("1"),
     day: day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= from && day <= to ? day : undefined,

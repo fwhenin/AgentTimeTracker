@@ -52,3 +52,24 @@ export function shortPath(p: string | null) {
 
 export const SWATCHES = ["sage", "ochre", "clay", "slate", "plum", "teal", "rose", "olive"] as const;
 export type Swatch = (typeof SWATCHES)[number];
+
+/** Token counts, compact: 820, 12.3k, 4.1M, 1.2B. */
+export function tok(n: number) {
+  const a = Math.abs(n);
+  const f = (v: number, unit: string) => `${v >= 100 ? Math.round(v) : v >= 10 ? v.toFixed(1).replace(/\.0$/, "") : v.toFixed(2).replace(/\.?0+$/, "")}${unit}`;
+  if (a < 1000) return String(Math.round(n));
+  if (a < 1e6) return f(n / 1e3, "k");
+  if (a < 1e9) return f(n / 1e6, "M");
+  return f(n / 1e9, "B");
+}
+
+/** Whole token count with separators, for titles and exports. */
+export function tokFull(n: number) {
+  return Math.round(n).toLocaleString("en-US");
+}
+
+export function usd(n: number) {
+  if (n > 0 && n < 0.01) return "<$0.01";
+  const digits = Math.abs(n) >= 1000 ? 0 : 2;
+  return n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: digits, maximumFractionDigits: digits });
+}

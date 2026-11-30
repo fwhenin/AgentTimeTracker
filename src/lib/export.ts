@@ -1,6 +1,7 @@
 import PDFDocument from "pdfkit";
 import type { ReportParams } from "./filters";
-import { fmtDate, fmtDayKey, fmtTime, ratio } from "./format";
+import { fmtDate, fmtDayKey, fmtTime, ratio, tok, usd } from "./format";
+import { cacheWrite, tokensAll } from "./usage";
 import type { Group, Report, SessionRow } from "./metrics";
 import { HOUR } from "./time";
 
@@ -10,7 +11,7 @@ import { HOUR } from "./time";
  */
 type Col = { title: string; get: (r: Group) => string; align?: "left" | "right"; wrap?: number; maxW?: number };
 
-function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string): Col[] {
+function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string, target: "csv" | "pdf"): Col[] {
   const cols: Col[] = [];
   const project = (r: Group) => (r.projectId ? (r.projectName ?? "") : "Unassigned");
   if (p.group === "day" || p.group === "project-day") cols.push({ title: "Day", get: (r) => r.day ?? "" });
@@ -32,6 +33,23 @@ function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string)
   if (m.includes("agent") && m.includes("attended"))
     cols.push({ title: "Agent ÷ att.", get: (r) => `${ratio(r.agentMs, r.attendedMs)}×`, align: "right" });
   if (m.includes("dev")) cols.push({ title: "Dev-equiv. h", get: (r) => r.devHours.toFixed(2), align: "right" });
+  if (m.includes("tokens")) {
+    // the spreadsheet gets every count; the PDF a compact total
+    if (target === "csv")
+      cols.push(
+        { title: "Input tokens", get: (r) => String(r.tokens.input), align: "right" },
+        { title: "Output tokens", get: (r) => String(r.tokens.output), align: "right" },
+        { title: "Cache write tokens", get: (r) => String(cacheWrite(r.tokens)), align: "right" },
+        { title: "Cache read tokens", get: (r) => String(r.tokens.cacheRead), align: "right" },
+      );
+    else
+      cols.push(
+        { title: "Tokens", get: (r) => tok(tokensAll(r.tokens)), align: "right" },
+        { title: "Output", get: (r) => tok(r.tokens.output), align: "right" },
+      );
+  }
+  if (m.includes("cost"))
+    cols.push({ title: target === "csv" ? "API cost USD (est.)" : "API cost", get: (r) => (target === "csv" ? r.tokens.costUsd.toFixed(2) : usd(r.tokens.costUsd)), align: "right" });
   // one row per session, so a count column would be all 1s
   if (p.group !== "session") cols.push({ title: "Sessions", get: (r) => String(r.sessions), align: "right" });
   return cols;
@@ -42,7 +60,7 @@ function csvCell(v: string) {
 }
 
 export function toCsv(p: ReportParams, rep: Report & { sessions: SessionRow[] }) {
-  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone);
+  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "csv");
   const lines = [cols.map((c) => csvCell(c.title)).join(",")];
   for (const r of rep.rows) lines.push(cols.map((c) => csvCell(c.get(r))).join(","));
   const tot = { ...rep.totals, key: "total", projectId: "x", projectName: "", day: "" } as Group;
@@ -53,6 +71,9 @@ export function toCsv(p: ReportParams, rep: Report & { sessions: SessionRow[] })
 
 export const PARALLEL_NOTE =
   "Agent ÷ attended: agent hours for each hour you were at the desk. Under 1× means the agents worked for part of that time and you spent the rest reading, typing or reviewing; agent time only passes attended time when sessions run in parallel.";
+
+export const TOKENS_NOTE =
+  "Tokens: what the model read (fresh input, cache writes and cache reads) and wrote, summed over every reply, subagents included, on the day each reply was written. API cost: what those tokens would cost at the API prices set in the app; a Claude subscription is billed differently.";
 
 export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] }, subtitle: string): Promise<Buffer> {
   // the session list has a long free-text column, so it gets the wide page
@@ -83,6 +104,8 @@ export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] },
   if (p.measures.includes("agent")) tiles.push(["Agent time", `${(t.agentMs / HOUR).toFixed(2)} h`]);
   if (p.measures.includes("dev")) tiles.push(["Dev-equivalent", `${t.devHours.toFixed(2)} h`]);
   if (p.measures.includes("agent") && p.measures.includes("attended")) tiles.push(["Agent ÷ attended", `${ratio(t.agentMs, t.attendedMs)}×`]);
+  if (p.measures.includes("tokens")) tiles.push(["Tokens", tok(tokensAll(t.tokens))]);
+  if (p.measures.includes("cost")) tiles.push(["API cost, est.", usd(t.tokens.costUsd)]);
   tiles.push(["Sessions", String(t.sessions)]);
   const tileW = (right - left) / tiles.length;
   const y0 = doc.y;
@@ -92,14 +115,16 @@ export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] },
     doc.font("Helvetica").fontSize(8.5);
     const fit = Math.min(8.5, (8.5 * (tileW - 10)) / (doc.widthOfString(lab) + lab.length * 0.5));
     doc.fillColor(muted).fontSize(fit).text(lab, x, y0, { width: tileW - 4, characterSpacing: 0.5, lineBreak: false });
-    doc.fillColor(ink).font("Times-Roman").fontSize(20).text(value, x, y0 + 13, { width: tileW - 8, lineBreak: false });
+    doc.font("Times-Roman").fontSize(20);
+    const size = Math.min(20, (20 * (tileW - 10)) / doc.widthOfString(value));
+    doc.fillColor(ink).fontSize(size).text(value, x, y0 + 13 + (20 - size) * 0.6, { width: tileW - 8, lineBreak: false });
   });
   doc.y = y0 + 48;
   doc.moveTo(left, doc.y).lineTo(right, doc.y).strokeColor(rule).lineWidth(1).stroke();
   doc.moveDown(0.8);
 
   // ---- table: size columns to their content ----
-  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone);
+  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "pdf");
   const PAD = 5; // inner padding on each side of a cell
   const HEAD = { font: "Helvetica-Bold", size: 7.5, spacing: 0.4 };
   const BODY = { font: "Helvetica", size: 9 };
@@ -200,6 +225,7 @@ export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] },
     "Attended: wall-clock time with activity, idle gaps over the cutoff removed, overlapping sessions merged. Agent time: agent working time, summed across parallel sessions. Developer-equivalent: model estimate of the hours the work would take a developer, reviewed in the app.",
   ];
   if (p.measures.includes("agent") && p.measures.includes("attended")) notes.push(PARALLEL_NOTE);
+  if (p.measures.includes("tokens") || p.measures.includes("cost")) notes.push(TOKENS_NOTE);
   for (const n of notes) doc.text(n, left, doc.y, { width: avail, paragraphGap: 3 });
   doc.text(`Generated ${new Date().toISOString().slice(0, 16).replace("T", " ")} UTC · times in ${rep.timezone}`, left, doc.y, { width: avail });
   doc.end();

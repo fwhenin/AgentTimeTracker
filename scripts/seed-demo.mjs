@@ -22,11 +22,11 @@ async function machine(name, hostname, os) {
   return { id: m.id, key };
 }
 
-async function post(key, events) {
-  const res = await fetch(`${server}/api/ingest/events`, {
+async function post(key, events, route = "/api/ingest/events") {
+  const res = await fetch(`${server}${route}`, {
     method: "POST",
     headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-    body: JSON.stringify({ events }),
+    body: JSON.stringify(route === "/api/ingest/events" ? { events } : events),
   });
   if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
 }
@@ -63,6 +63,9 @@ async function session(m, key, repo, start, turns, os) {
   const git = repo.remote ? { remote: repo.remote, branch: pick(["main", "feature/checkout", "fix/webhooks"]), head: crypto.randomBytes(20).toString("hex") } : null;
   const base = { session_id: id, cwd, git, host: { hostname: m.hostname, os: m.os } };
   const ev = [];
+  const usage = [];
+  const model = pick(["claude-opus-5-5", "claude-opus-5-5", "claude-opus-4-8", "claude-sonnet-5-5"]);
+  let context = 18_000 + rnd() * 6000;
   let t = start;
   const at = (ms) => new Date(ms).toISOString();
   ev.push({ ...base, event: "SessionStart", ts: at(t), source: "startup" });
@@ -75,6 +78,34 @@ async function session(m, key, repo, start, turns, os) {
       const tt = t + (work * (k + 0.5)) / tools;
       ev.push({ ...base, event: "PreToolUse", ts: at(tt), tool_name: pick(["Bash", "Edit", "Read", "Grep"]) });
       ev.push({ ...base, event: "PostToolUse", ts: at(tt + 20_000), tool_name: "Bash" });
+      // a model reply per tool call: the context grows and is mostly read back from the cache
+      const written = Math.round(1500 + rnd() * 6000);
+      usage.push({
+        id: `msg_${crypto.randomBytes(10).toString("hex")}`,
+        ts: at(tt),
+        model,
+        input: Math.round(2 + rnd() * 30),
+        output: Math.round(80 + rnd() * 1400),
+        cache_write_5m: written,
+        cache_write_1h: 0,
+        cache_read: Math.round(context),
+        subagent: false,
+      });
+      context += written;
+      if (rnd() < 0.08) {
+        for (let r = 0; r < 4; r++)
+          usage.push({
+            id: `msg_${crypto.randomBytes(10).toString("hex")}`,
+            ts: at(tt + r * 15_000),
+            model: "claude-haiku-5-5",
+            input: Math.round(5 + rnd() * 50),
+            output: Math.round(200 + rnd() * 900),
+            cache_write_5m: Math.round(3000 + rnd() * 9000),
+            cache_write_1h: 0,
+            cache_read: Math.round(8000 + r * 6000),
+            subagent: true,
+          });
+      }
     }
     if (rnd() < 0.2) ev.push({ ...base, event: "Notification", ts: at(t + work / 2), notification_type: "permission_prompt" });
     t += work;
@@ -84,6 +115,7 @@ async function session(m, key, repo, start, turns, os) {
   t += 2 * 60_000;
   if (t < Date.now()) ev.push({ ...base, event: "SessionEnd", ts: at(t), reason: "prompt_input_exit" });
   await post(key, ev);
+  await post(key, { session_id: id, records: usage }, "/api/ingest/usage");
   return id;
 }
 

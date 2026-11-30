@@ -6,7 +6,8 @@ import { Kpis } from "@/components/charts";
 import { SwatchPicker, TagPicker } from "@/components/pickers";
 import { sql } from "@/lib/db";
 import { currentMonth, type SP } from "@/lib/filters";
-import { fmtDate, hm } from "@/lib/format";
+import { fmtDate, hm, usd } from "@/lib/format";
+import { TokenCell, TokenPanel } from "@/components/tokens";
 import { lookups } from "@/lib/lookups";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
@@ -62,6 +63,10 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
       </div>
 
       <Kpis {...rep.totals} />
+
+      <div className="section">
+        <TokenPanel t={rep.totals.tokens} title="Tokens this month" showCost={settings.showCost} />
+      </div>
 
       <div className="grid-2 section">
         <section className="card">
@@ -183,6 +188,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   <th className="r">Attended</th>
                   <th className="r">Agent</th>
                   <th className="r">Dev-equiv.</th>
+                  <th className="r">Tokens</th>
+                  {settings.showCost && <th className="r">API cost</th>}
                 </tr>
               </thead>
               <tbody>
@@ -201,6 +208,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                       <td className="r">{hm(r?.attendedMs ?? 0)}</td>
                       <td className="r">{hm(r?.agentMs ?? 0)}</td>
                       <td className="r">{s.est_hours != null ? `${Number(s.est_hours).toFixed(2)} h` : "—"}</td>
+                      <td className="r">{r ? <TokenCell t={r.tokens} /> : <span className="muted">–</span>}</td>
+                      {settings.showCost && <td className="r">{r ? usd(r.tokens.costUsd) : "–"}</td>}
                     </tr>
                   );
                 })}

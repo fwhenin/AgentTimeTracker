@@ -65,6 +65,7 @@ export async function claimOrphans(uid: string) {
     await tx`update tags set user_id = ${uid} where user_id is null`;
     await tx`update report_presets set user_id = ${uid} where user_id is null`;
     await tx`update sessions s set user_id = m.user_id from machines m where m.id = s.machine_id and s.user_id is null and m.user_id is not null`;
+    await tx`update token_usage t set user_id = s.user_id from sessions s where s.id = t.session_id and t.user_id is null and s.user_id is not null`;
     await tx`insert into settings (user_id, key, value) select ${uid}, key, value from settings_unclaimed on conflict do nothing`;
     await tx`delete from settings_unclaimed`;
   });

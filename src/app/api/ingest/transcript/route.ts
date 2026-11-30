@@ -6,6 +6,7 @@ import { sql } from "@/lib/db";
 import { maybeQueueEstimate } from "@/lib/estimate";
 import { sessionForKey } from "@/lib/ingest";
 import { maybeQueueTitle } from "@/lib/title";
+import { parseStoredTranscript } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,7 @@ export async function POST(req: Request) {
     await sql`insert into transcripts (session_id, content, bytes) values (${id}, ${buf}, ${buf.length})
       on conflict (session_id) do update set content = excluded.content, bytes = excluded.bytes, uploaded_at = now()`;
     log.info("transcript uploaded", { transcript_bytes: buf.length });
+    await parseStoredTranscript(id);
     await maybeQueueTitle(id);
     await maybeQueueEstimate(id);
     return NextResponse.json({ ok: true });
