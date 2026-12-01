@@ -377,7 +377,7 @@ async function importHistory(args, server, key) {
       counts[r.status === "created" ? "created" : "exists"]++;
       if (r.status === "created") console.log(`  + ${label}`);
       // token counts, also for sessions the tracker already has (they may predate token tracking)
-      const usage = usageFiles(file).flatMap(({ file: f, subagent }) => {
+      const usage = cfg.trackTokens !== true ? [] : usageFiles(file).flatMap(({ file: f, subagent }) => {
         try {
           return usageFromText(fs.readFileSync(f, "utf8"), subagent);
         } catch {

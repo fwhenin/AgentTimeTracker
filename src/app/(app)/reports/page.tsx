@@ -54,7 +54,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const uid = await requireUid();
   const settings = await getSettings(uid);
   const tz = settings.timezone;
-  const p = parseReportParams(sp, tz, { showCost: settings.showCost });
+  const p = parseReportParams(sp, tz, { tokens: settings.trackTokens, showCost: settings.showCost });
   const sortParam = one(sp.sort);
   const sort: Sort = (SORTS as readonly string[]).includes(sortParam ?? "") ? (sortParam as Sort) : "started";
   const query = reportQuery(p);
@@ -67,7 +67,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const all = await querySessions(reportFilter(uid, { ...p, tags: [], projects: [], day: undefined }, tz));
   const timelines = await timelinesFor(uid, all);
   const fRange = reportFilter(uid, { ...p, day: undefined }, tz);
-  const usage = await loadUsage(uid, all.map((s) => s.id), fRange.from, fRange.to, tz);
+  const usage = !settings.trackTokens ? [] : await loadUsage(uid, all.map((s) => s.id), fRange.from, fRange.to, tz);
   const hasTag = (s: SessionRow, ids: string[]) => !!s.project_id && ids.some((t) => projectTags.get(s.project_id as string)?.includes(t));
   const inProjects = (s: SessionRow) => !p.projects.length || (s.project_id ? p.projects.includes(s.project_id) : p.projects.includes(UNASSIGNED));
   const inTags = (s: SessionRow) => !p.tags.length || hasTag(s, p.tags);
@@ -328,7 +328,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
               <div className="field">
                 <span className="label">Measures</span>
                 <div className="pick">
-                  {(Object.keys(MEASURE_LABEL) as Measure[]).map((k) => (
+                  {(Object.keys(MEASURE_LABEL) as Measure[]).filter((k) => settings.trackTokens || (k !== "tokens" && k !== "cost")).map((k) => (
                     <label key={k}>
                       <input type="checkbox" name="measures" value={k} defaultChecked={m.includes(k)} />
                       <span className="chip" style={{ ["--swatch" as string]: `var(--${MEASURE_SWATCH[k]})` }}>

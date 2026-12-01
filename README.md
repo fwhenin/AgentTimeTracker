@@ -22,6 +22,8 @@ Raw hook events are stored, and every number is worked out from them when you lo
 
 ## Tokens and API cost
 
+Token tracking is **off by default** and is a per-user setting: each user turns it on for themselves under Settings, "Tokens and API cost". While it's off, the hook sends no counts, the server reads none from stored transcripts, and no token columns appear. Turning it on fills in past sessions from the transcripts already stored on the server.
+
 Every model reply in a Claude Code transcript carries its token usage: fresh input, output, cache writes (5-minute and 1-hour) and cache reads, plus the model. The app stores one row per reply and adds them up per session, project and day, subagents included. A reply counts on the day it was written. In a long session most of the total is cache reads, which the token panels show as a bar.
 
 - **Live:** after each turn the hook reads what was added to the transcript (and to the session's subagent transcripts) and sends just the numbers to `/api/ingest/usage`. It sends them even when transcript upload is off.
@@ -118,7 +120,7 @@ What the hook sends:
 
 - **On each event:** the event name, time, folder, git remote, branch and HEAD, hostname, tool name, and the first 4,000 characters of each prompt.
 - **On `Stop` (at most every 10 minutes) and at `SessionEnd`:** the gzipped transcript and the git diff stats since the session started.
-- **On `Stop`, `SubagentStop` and `SessionEnd`:** the token counts of replies added since the last time (ids, times, models and numbers, no text). From hook 0.3.0.
+- **On `Stop`, `SubagentStop` and `SessionEnd`:** the token counts of replies added since the last time (ids, times, models and numbers, no text). Only when you've turned token tracking on. From hook 0.3.0.
 
 If the server can't be reached, events are queued in `~/.agent-time-tracker/spool.jsonl` and sent with the next event. Errors go to `~/.agent-time-tracker/hook.log` and never to Claude Code.
 

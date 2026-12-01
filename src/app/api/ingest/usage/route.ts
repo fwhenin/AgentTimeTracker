@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { withKey } from "@/lib/api";
 import { addLogContext, log } from "@/lib/log";
 import { sessionForKey } from "@/lib/ingest";
-import { UsageBody, recordUsage } from "@/lib/usage";
+import { UsageBody, recordUsage, tracksTokens } from "@/lib/usage";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +15,8 @@ export async function POST(req: Request) {
     const id = await sessionForKey(m.machineId, parsed.data.session_id);
     addLogContext({ sessionId: id });
     if (!id) return NextResponse.json({ error: "unknown session" }, { status: 404 });
+    // the owner hasn't turned token tracking on: accept and drop, so the hook doesn't retry
+    if (!(await tracksTokens(m.userId))) return NextResponse.json({ ok: true, changed: 0, tracking: false });
     const changed = await recordUsage(
       id,
       m.userId,

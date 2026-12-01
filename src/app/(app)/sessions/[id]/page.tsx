@@ -43,6 +43,8 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const [s] = await sql<
     {
@@ -93,7 +95,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
     select id, type, ts, tool_name, data from events where session_id = ${id} order by ts desc limit 400`;
   const tl = (await timelinesFor(uid, [s])).get(id);
   const prices = priceTable(settings);
-  const usageRows = await sql<(TokenCounts & { model: string | null; subagent: boolean; replies: number })[]>`
+  const usageRows = !tokensOn ? [] : await sql<(TokenCounts & { model: string | null; subagent: boolean; replies: number })[]>`
     select model, subagent, count(*)::int as replies,
       sum(input_tokens)::float8 as input, sum(output_tokens)::float8 as output,
       sum(cache_write_5m_tokens)::float8 as "cacheWrite5m", sum(cache_write_1h_tokens)::float8 as "cacheWrite1h",
@@ -252,10 +254,11 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         </div>
       </div>
 
+      {tokensOn && (
       <div className="section">
         <TokenPanel
           t={tokens}
-          showCost={settings.showCost}
+          showCost={costOn}
           note={
             replies ? (
               <>
@@ -276,7 +279,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
               <span className="sub">
                 {[...new Set(usageRows.map((u) => u.model ?? "unknown"))].length} model
                 {[...new Set(usageRows.map((u) => u.model ?? "unknown"))].length === 1 ? "" : "s"}
-                {settings.showCost ? ", priced with the table in Settings" : ""}
+                {costOn ? ", priced with the table in Settings" : ""}
               </span>
             </summary>
             <div className="table-wrap">
@@ -289,7 +292,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
                     <th className="r">Fresh input</th>
                     <th className="r">Cache writes</th>
                     <th className="r">Cache reads</th>
-                    {settings.showCost && <th className="r">API cost</th>}
+                    {costOn && <th className="r">API cost</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -307,7 +310,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
                         <td className="r" title={tokFull(u.input)}>{tok(u.input)}</td>
                         <td className="r" title={tokFull(u.cacheWrite5m + u.cacheWrite1h)}>{tok(u.cacheWrite5m + u.cacheWrite1h)}</td>
                         <td className="r" title={tokFull(u.cacheRead)}>{tok(u.cacheRead)}</td>
-                        {settings.showCost && <td className="r">{p ? usd(one.costUsd) : <span className="muted" title="No price for this model in Settings">no price</span>}</td>}
+                        {costOn && <td className="r">{p ? usd(one.costUsd) : <span className="muted" title="No price for this model in Settings">no price</span>}</td>}
                       </tr>
                     );
                   })}
@@ -317,6 +320,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
           </details>
         )}
       </div>
+      )}
 
       <div className="session-layout section">
         <aside className="session-side">

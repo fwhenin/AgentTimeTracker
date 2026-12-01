@@ -332,12 +332,23 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <div>
             <h2>Tokens and API cost</h2>
             <div className="sub">
-              Token counts come from the transcripts on each computer. The cost is what the same tokens would cost on the Anthropic API, in US dollars per million
-              tokens. A Claude subscription is billed differently, so treat it as a yardstick.
+              Off by default, and only for you. While it&apos;s on, token counts are read from your transcripts and shown beside the time. The cost is what the same
+              tokens would cost on the Anthropic API, in US dollars per million tokens. A Claude subscription is billed differently, so treat it as a yardstick.
             </div>
           </div>
         </div>
         <div className="card-pad stack">
+          <label className="check">
+            <input type="checkbox" name="trackTokens" defaultChecked={settings.trackTokens} /> Track token usage
+          </label>
+          {!settings.trackTokens && (
+            <p className="hint" style={{ margin: 0 }}>
+              Nothing about tokens is collected while this is off. Turning it on fills in your past sessions from the transcripts already stored here, and the hook
+              starts sending counts after its next turn.
+            </p>
+          )}
+          {settings.trackTokens && (
+          <>
           <label className="check">
             <input type="checkbox" name="showCost" defaultChecked={settings.showCost} /> Show the estimated API cost next to token counts
           </label>
@@ -399,11 +410,13 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
             price (1.25×, 2× and 0.1×). {settings.tokenPrices ? "You have changed this table." : "These are the API list prices from November 2026."}
           </p>
           </details>
+          </>
+          )}
           <div className="row">
             <button className="btn primary" type="submit">
-              Save prices
+              Save
             </button>
-            {settings.tokenPrices && (
+            {settings.trackTokens && settings.tokenPrices && (
               <button className="btn" type="submit" formAction={resetPricesAction} formNoValidate>
                 Reset to list prices
               </button>

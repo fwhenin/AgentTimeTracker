@@ -78,7 +78,8 @@ export const HELP: Record<HelpPage, HelpEntry> = {
       "Use the update command to refresh the hook later. It keeps the saved key.",
       "Already used Claude Code before installing? The import command adds those past sessions.",
       "Estimates run either on this server with your own Anthropic API key (saved encrypted, never shown again), or on each computer through Claude Code.",
-      "Token prices for the cost estimate are editable under “Tokens and API cost”.",
+      "Token tracking is off until you turn it on under “Tokens and API cost”. It's yours alone; other users keep their own setting.",
+      "With tracking on, token prices for the cost estimate are editable there too.",
     ],
   },
 };

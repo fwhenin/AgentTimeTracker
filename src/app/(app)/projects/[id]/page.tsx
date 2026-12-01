@@ -23,6 +23,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; estimate_guidance: string | null; archived_at: Date | null }[]>`
     select id, name, color, idle_cutoff_minutes, notes, estimate_guidance, archived_at from projects where id = ${id} and user_id = ${uid}`;
@@ -64,9 +66,11 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
 
       <Kpis {...rep.totals} />
 
-      <div className="section">
-        <TokenPanel t={rep.totals.tokens} title="Tokens this month" showCost={settings.showCost} />
-      </div>
+      {tokensOn && (
+        <div className="section">
+          <TokenPanel t={rep.totals.tokens} title="Tokens this month" showCost={costOn} />
+        </div>
+      )}
 
       <div className="grid-2 section">
         <section className="card">
@@ -188,8 +192,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                   <th className="r">Attended</th>
                   <th className="r">Agent</th>
                   <th className="r">Dev-equiv.</th>
-                  <th className="r">Tokens</th>
-                  {settings.showCost && <th className="r">API cost</th>}
+                  {tokensOn && <th className="r">Tokens</th>}
+                  {costOn && <th className="r">API cost</th>}
                 </tr>
               </thead>
               <tbody>
@@ -208,8 +212,8 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
                       <td className="r">{hm(r?.attendedMs ?? 0)}</td>
                       <td className="r">{hm(r?.agentMs ?? 0)}</td>
                       <td className="r">{s.est_hours != null ? `${Number(s.est_hours).toFixed(2)} h` : "—"}</td>
-                      <td className="r">{r ? <TokenCell t={r.tokens} /> : <span className="muted">–</span>}</td>
-                      {settings.showCost && <td className="r">{r ? usd(r.tokens.costUsd) : "–"}</td>}
+                      {tokensOn && <td className="r">{r ? <TokenCell t={r.tokens} /> : <span className="muted">–</span>}</td>}
+                      {costOn && <td className="r">{r ? usd(r.tokens.costUsd) : "–"}</td>}
                     </tr>
                   );
                 })}

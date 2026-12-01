@@ -166,10 +166,26 @@ export async function recordUsage(sessionId: string, userId: string | null, reco
   return changed;
 }
 
-/** Read the uploaded transcript of a session and store its usage. */
+/**
+ * Token tracking is a per-user setting, off by default. While it's off nothing is stored:
+ * counts the hook sends are dropped and transcripts are left unread, so turning it on
+ * later fills in from the transcripts already on the server.
+ * (Read here directly: settings.ts imports this file for the default prices.)
+ */
+export async function tracksTokens(userId: string | null, db: postgres.Sql = sql): Promise<boolean> {
+  if (!userId) return false;
+  const [r] = await db<{ on: boolean }[]>`select value = 'true'::jsonb as on from settings where user_id = ${userId} and key = 'trackTokens'`;
+  return !!r?.on;
+}
+
+/** SQL condition: the owner of session `s` has token tracking on. */
+const ownerTracks = () => sql`exists (select 1 from settings st where st.user_id = s.user_id and st.key = 'trackTokens' and st.value = 'true'::jsonb)`;
+
+/** Read the uploaded transcript of a session and store its usage (only for owners who track tokens). */
 export async function parseStoredTranscript(sessionId: string): Promise<number> {
   const [t] = await sql<{ content: Buffer; user_id: string | null }[]>`
-    select t.content, s.user_id from transcripts t join sessions s on s.id = t.session_id where t.session_id = ${sessionId}`;
+    select t.content, s.user_id from transcripts t join sessions s on s.id = t.session_id
+    where t.session_id = ${sessionId} and ${ownerTracks()}`;
   if (!t) return 0;
   let changed = 0;
   try {
@@ -182,11 +198,16 @@ export async function parseStoredTranscript(sessionId: string): Promise<number> 
   return changed;
 }
 
-/** Background: read transcripts stored before token tracking (or by an older parser). */
-export async function backfillUsage(limit = 200): Promise<number> {
+/**
+ * Background: read transcripts not read yet (stored before the owner turned token tracking
+ * on, or by an older parser). `userId` limits it to one user, right after they turn it on.
+ */
+export async function backfillUsage(limit = 200, userId?: string): Promise<number> {
   const rows = await sql<{ session_id: string }[]>`
-    select session_id from transcripts where usage_parsed is distinct from ${USAGE_PARSER_VERSION}
-    order by uploaded_at desc limit ${limit}`;
+    select t.session_id from transcripts t join sessions s on s.id = t.session_id
+    where t.usage_parsed is distinct from ${USAGE_PARSER_VERSION} and ${ownerTracks()}
+      ${userId ? sql`and s.user_id = ${userId}` : sql``}
+    order by t.uploaded_at desc limit ${limit}`;
   for (const r of rows) await parseStoredTranscript(r.session_id);
   if (rows.length) log.info("token usage read from stored transcripts", { transcripts: rows.length });
   return rows.length;

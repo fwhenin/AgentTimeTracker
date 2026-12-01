@@ -183,6 +183,7 @@ export async function hookConfig(machineId: string, userId: string | null, versi
       : [];
   return {
     uploadTranscripts: settings.uploadTranscripts,
+    trackTokens: settings.trackTokens,
     estimateMode: settings.estimateMode,
     localModel: settings.localClaudeModel || null,
     pendingEstimates: pending,

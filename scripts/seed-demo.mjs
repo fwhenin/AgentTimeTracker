@@ -123,6 +123,9 @@ async function main() {
   const sub = process.env.SEED_USER_SUB || "local";
   [{ id: uid }] = await sql`insert into users (sub, name) values (${sub}, 'Local user')
     on conflict (sub) do update set sub = excluded.sub returning id`;
+  // The demo shows token usage, which is off by default for each user.
+  await sql`insert into settings (user_id, key, value) values (${uid}, 'trackTokens', 'true'::jsonb)
+    on conflict (user_id, key) do update set value = excluded.value`;
   const desk = await machine("Desktop (Windows)", "DEV-DESKTOP", "win32 10.0.26100");
   const mac = await machine("MacBook", "dev-mbp.local", "darwin 25.1.0");
   desk.hostname = "DEV-DESKTOP";

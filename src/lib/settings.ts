@@ -17,6 +17,8 @@ export type AppSettings = {
   estimateGuidance: string;
   /** Pages whose intro panel the user has dismissed. */
   introsSeen: string[];
+  /** Record and show token usage. Off by default; while off, no counts are stored or shown. */
+  trackTokens: boolean;
   /** Your own API price table for the cost estimate; null uses the built-in list prices. */
   tokenPrices: PriceRow[] | null;
   /** Show what the tokens would cost on the API next to the counts. */
@@ -33,6 +35,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   staleAfterMinutes: 60,
   estimateGuidance: "",
   introsSeen: [],
+  trackTokens: false,
   tokenPrices: null,
   showCost: true,
 };

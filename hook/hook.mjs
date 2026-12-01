@@ -351,8 +351,8 @@ async function hookMain() {
 
   const now = Date.now();
   const tasks = [];
-  // token counts after every turn (numbers only, so they go even when transcripts don't)
-  if (st.transcript && (name === "Stop" || name === "StopFailure" || name === "SubagentStop" || name === "SessionEnd"))
+  // token counts after every turn, when the user tracks tokens (numbers only, so they go even when transcripts don't)
+  if (c.trackTokens === true && st.transcript && (name === "Stop" || name === "StopFailure" || name === "SubagentStop" || name === "SessionEnd"))
     tasks.push({ kind: "usage", session_id: id, transcript: st.transcript });
   const wantsUpload = c.uploadTranscripts !== false && st.transcript;
   if (wantsUpload && (name === "SessionEnd" || (name === "Stop" && now - (st.lastUpload || 0) > UPLOAD_EVERY_MS))) {

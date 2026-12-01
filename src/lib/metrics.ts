@@ -247,7 +247,7 @@ export async function buildReport(
   const ids = new Set(sessions.map((s) => s.id));
   const firstDay = dayKey(f.from, tz);
   const lastDay = dayKey(f.to - 1, tz);
-  const usage = (pre?.usage ?? (await loadUsage(f.userId, [...ids], f.from, f.to, tz))).filter(
+  const usage = (!settings.trackTokens ? [] : (pre?.usage ?? (await loadUsage(f.userId, [...ids], f.from, f.to, tz)))).filter(
     (u) => ids.has(u.sessionId) && u.day >= firstDay && u.day <= lastDay,
   );
 

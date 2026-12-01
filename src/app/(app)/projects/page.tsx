@@ -20,6 +20,8 @@ export const metadata = { title: "Projects" };
 export default async function Projects() {
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const { projects, tags } = await lookups(uid);
   const rules = await sql<{ project_id: string; n: number }[]>`select project_id, count(*)::int as n from project_rules r
@@ -124,7 +126,7 @@ export default async function Projects() {
                   <th className="r">Idle cutoff</th>
                   <th className="r">Attended (month)</th>
                   <th className="r">Agent (month)</th>
-                  <th className="r">Tokens (month)</th>
+                  {tokensOn && <th className="r">Tokens (month)</th>}
                 </tr>
               </thead>
               <tbody>
@@ -155,7 +157,7 @@ export default async function Projects() {
                       <td className={p.idle_cutoff_minutes ? "r" : "r muted"}>{p.idle_cutoff_minutes ?? settings.idleCutoffMinutes} min</td>
                       <td className="r">{hours(r?.attendedMs ?? 0)}</td>
                       <td className="r">{hours(r?.agentMs ?? 0)}</td>
-                      <td className="r">{r ? <TokenCell t={r.tokens} /> : <span className="muted">–</span>}</td>
+                      {tokensOn && <td className="r">{r ? <TokenCell t={r.tokens} /> : <span className="muted">–</span>}</td>}
                     </tr>
                   );
                 })}

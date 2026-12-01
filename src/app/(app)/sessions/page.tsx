@@ -22,6 +22,8 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
   const sp = await searchParams;
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const range = RANGES[one(sp.range) ?? ""] ? (one(sp.range) as string) : "30d";
   const to = Date.now() + HOUR;
@@ -135,13 +137,13 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
                   <th className="r">Attended</th>
                   <th className="r">Agent</th>
                   <th className="r">Dev-equiv.</th>
-                  <th className="r">Tokens</th>
+                  {tokensOn && <th className="r">Tokens</th>}
                 </tr>
               </thead>
               {[...groups.entries()].map(([day, list]) => (
                 <tbody key={day}>
                   <tr className="group-row">
-                    <td colSpan={6}>{fmtDate(dayStart(day, tz) + HOUR * 12, tz, { weekday: "long", month: "long", day: "numeric" })}</td>
+                    <td colSpan={tokensOn ? 6 : 5}>{fmtDate(dayStart(day, tz) + HOUR * 12, tz, { weekday: "long", month: "long", day: "numeric" })}</td>
                   </tr>
                   {list.map((s) => {
                     const tl = tls.get(s.id);
@@ -176,13 +178,15 @@ export default async function Sessions({ searchParams }: { searchParams: Promise
                             <span className="muted small">{s.est_status === "error" ? "failed" : s.est_status ?? "—"}</span>
                           )}
                         </td>
-                        <td className="r">
-                          {s.tok_in + s.tok_out > 0 ? (
-                            <span title={`${tokFull(s.tok_in)} read (input and cache), ${tokFull(s.tok_out)} output`}>{tok(s.tok_in + s.tok_out)}</span>
-                          ) : (
-                            <span className="muted">–</span>
-                          )}
-                        </td>
+                        {tokensOn && (
+                          <td className="r">
+                            {s.tok_in + s.tok_out > 0 ? (
+                              <span title={`${tokFull(s.tok_in)} read (input and cache), ${tokFull(s.tok_out)} output`}>{tok(s.tok_in + s.tok_out)}</span>
+                            ) : (
+                              <span className="muted">–</span>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     );
                   })}
