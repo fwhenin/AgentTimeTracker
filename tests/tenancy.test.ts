@@ -370,7 +370,19 @@ describe.skipIf(!url)("tenancy", () => {
     expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(pdf.toString("latin1")).toMatch(/MediaBox \[0 0 792 612\]/);
     const csv = toCsv(sess, rep);
+    // token tracking is off by default: no token measures, even when asked for
     expect(csv.split("\r\n")[0]).toBe("Started,Project,Session,Attended h,Agent h,Agent ÷ att.,Dev-equiv. h");
+    expect(parseReportParams({ ...base, measures: "attended,tokens,cost" }, tz).measures).toEqual(["attended"]);
+    const withTokens = parseReportParams({ ...base, group: "session" }, tz, { tokens: true });
+    expect(toCsv(withTokens, rep).split("\r\n")[0]).toBe(
+      "Started,Project,Session,Attended h,Agent h,Agent ÷ att.,Dev-equiv. h,Input tokens,Output tokens,Cache write tokens,Cache read tokens",
+    );
+    // the cost column is opt-in, and on by default only when the user shows costs
+    expect(withTokens.measures).not.toContain("cost");
+    const withCost = parseReportParams({ ...base, group: "session" }, tz, { tokens: true, showCost: true });
+    expect(toCsv(withCost, rep).split("\r\n")[0]).toMatch(/,API cost USD \(est\.\)$/);
+    const costPdf = await toPdf(withCost, rep, "All sessions");
+    expect(costPdf.subarray(0, 5).toString()).toBe("%PDF-");
   });
   it("each user's API key is theirs alone: encrypted, never shared, used only for their sessions", async () => {
     const keys = await import("@/lib/api-keys");
@@ -489,6 +501,93 @@ describe.skipIf(!url)("tenancy", () => {
     expect(system.rows.every((r) => r.user_id === null)).toBe(true);
     // Bob never sees the title of Alice's session even through an admin-less join
     expect(bobView.rows.every((r) => r.session_title === null)).toBe(true);
+  });
+
+  it("token usage: idempotent, counted once across resumed sessions, per owner, and in reports", async () => {
+    const usage = await import("@/lib/usage");
+    const zlib = await import("node:zlib");
+    const [a1] = await sql<{ id: string }[]>`select id from sessions where session_key = 'a1'`;
+    const [b1] = await sql<{ id: string }[]>`select id from sessions where session_key = 'b1'`;
+    const rec = (id: string, min: number, output: number, model = "claude-opus-4-8") => ({
+      id,
+      ts: new Date(Date.UTC(2026, 10, 2, 14, min)).toISOString(),
+      model,
+      input: 10,
+      output,
+      cache_write_5m: 1000,
+      cache_write_1h: 0,
+      cache_read: 50_000,
+      subagent: false,
+    });
+
+    // through the route, with the machine key, like the hook
+    const { POST } = await import("@/app/api/ingest/usage/route");
+    const send = (key: string, body: unknown) =>
+      POST(new Request("http://x/api/ingest/usage", { method: "POST", headers: { authorization: `Bearer ${key}`, "content-type": "application/json" }, body: JSON.stringify(body) }));
+    // off by default, for each user: the hook isn't asked for counts and the server drops any it gets
+    expect((await hookConfig(aliceMachine, alice)).trackTokens).toBe(false);
+    let res = await send(aliceKey, { session_id: "a1", records: [rec("msg_a", 5, 100)] });
+    expect(await res.json()).toMatchObject({ ok: true, changed: 0, tracking: false });
+    expect((await sql`select 1 from token_usage where user_id = ${alice}`).length).toBe(0);
+    await saveSettings(alice, { trackTokens: true });
+    expect((await hookConfig(aliceMachine, alice)).trackTokens).toBe(true);
+    expect((await hookConfig(bobMachine, bob)).trackTokens).toBe(false); // Alice's choice is hers alone
+
+    res = await send(aliceKey, { session_id: "a1", records: [rec("msg_a", 5, 100), rec("msg_b", 10, 200)] });
+    expect(await res.json()).toMatchObject({ ok: true, changed: 2 });
+    res = await send(aliceKey, { session_id: "a1", records: [rec("msg_a", 5, 100), rec("msg_b", 10, 200)] });
+    expect(await res.json()).toMatchObject({ changed: 0 }); // sent again: nothing changes
+    expect((await send(aliceKey, { session_id: "nope", records: [rec("x", 1, 1)] })).status).toBe(404);
+    expect((await send(aliceKey, { session_id: "a1", records: [{ id: "x" }] })).status).toBe(400);
+    // Alice's key can't add to Bob's session: it is looked up on her own machine only
+    expect((await send(aliceKey, { session_id: "b1", records: [rec("x", 1, 1)] })).status).toBe(404);
+
+    // a later, larger count for the same reply raises it
+    expect(await usage.recordUsage(a1.id, alice, [rec("msg_b", 10, 250)])).toBe(1);
+    // a resumed session repeating Alice's reply doesn't count it twice
+    await ingestEvents(aliceMachine, alice, [ev("a2", "SessionStart", 40), ev("a2", "UserPromptSubmit", 41), ev("a2", "Stop", 45)]);
+    const [a2] = await sql<{ id: string }[]>`select id from sessions where session_key = 'a2'`;
+    expect(await usage.recordUsage(a2.id, alice, [rec("msg_a", 5, 100)])).toBe(0);
+    // Bob's reply with the same id is his own row
+    expect(await usage.recordUsage(b1.id, bob, [rec("msg_a", 5, 7, "claude-sonnet-5-5")])).toBe(1);
+
+    const [s] = await querySessions({ userId: alice, ...ALL }).then((r) => r.filter((x) => x.session_key === "a1"));
+    expect(s.tok_out).toBe(350);
+    expect(s.tok_in).toBe(2 * (10 + 1000 + 50_000));
+    const rep = await buildReport({ userId: alice, ...ALL }, "day");
+    expect(rep.totals.tokens.output).toBe(350);
+    expect(rep.rows.find((r) => r.day === "2026-11-02")?.tokens.output).toBe(350);
+    // $25/M out, $5/M in, $6.25/M cache writes, $0.50/M cache reads
+    expect(rep.totals.tokens.costUsd).toBeCloseTo((350 * 25 + 20 * 5 + 2000 * 6.25 + 100_000 * 0.5) / 1e6, 9);
+    expect((await buildReport({ userId: bob, ...ALL }, "project")).totals.tokens.output).toBe(0); // Bob hasn't turned it on
+    await saveSettings(bob, { trackTokens: true });
+    expect((await buildReport({ userId: bob, ...ALL }, "project")).totals.tokens.output).toBe(7);
+    // outside the range: nothing
+    expect((await buildReport({ userId: alice, from: Date.UTC(2026, 10, 3), to: Date.UTC(2026, 10, 4) }, "day")).totals.tokens.output).toBe(0);
+
+    // the user's own price table
+    await saveSettings(alice, { tokenPrices: [{ model: "claude-opus", input: 0, output: 1_000_000, cacheWrite5m: 0, cacheWrite1h: 0, cacheRead: 0 }] });
+    expect((await buildReport({ userId: alice, ...ALL }, "project")).totals.tokens.costUsd).toBeCloseTo(350, 6);
+    await saveSettings(alice, { tokenPrices: null });
+
+    // an uploaded transcript is read too, and the background pass reads each one once
+    const lines = [
+      JSON.stringify({ type: "assistant", timestamp: new Date(Date.UTC(2026, 10, 2, 14, 15)).toISOString(), message: { id: "msg_c", model: "claude-opus-4-8", usage: { input_tokens: 1, output_tokens: 40 } } }),
+      JSON.stringify({ type: "assistant", timestamp: new Date(Date.UTC(2026, 10, 2, 14, 5)).toISOString(), message: { id: "msg_a", model: "claude-opus-4-8", usage: { input_tokens: 10, output_tokens: 100 } } }),
+    ].join("\n");
+    await sql`insert into transcripts (session_id, content, bytes) values (${a1.id}, ${zlib.gzipSync(lines)}, 10)
+      on conflict (session_id) do update set content = excluded.content, usage_parsed = null`;
+    // while Alice has it off, her transcript is left unread for later
+    await saveSettings(alice, { trackTokens: false });
+    expect(await usage.parseStoredTranscript(a1.id)).toBe(0);
+    await usage.backfillUsage(200, alice);
+    expect((await sql`select usage_parsed from transcripts where session_id = ${a1.id}`)[0].usage_parsed).toBeNull();
+    await saveSettings(alice, { trackTokens: true });
+    expect(await usage.backfillUsage(200, alice)).toBeGreaterThanOrEqual(1); // other tests stored transcripts too
+    expect(await usage.backfillUsage()).toBeGreaterThanOrEqual(0);
+    expect(await usage.backfillUsage()).toBe(0);
+    const [again] = await querySessions({ userId: alice, ...ALL }).then((r) => r.filter((x) => x.session_key === "a1"));
+    expect(again.tok_out).toBe(390);
   });
 });
 

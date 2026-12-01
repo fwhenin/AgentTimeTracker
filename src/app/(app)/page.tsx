@@ -3,7 +3,9 @@ import Link from "next/link";
 import { DayTimeline, Kpis, MonthBars, ProjectChip, type Lane } from "@/components/charts";
 import { Icon } from "@/components/icons";
 import { currentMonth, one, type SP } from "@/lib/filters";
-import { fmtDayKey, fmtMonth, hm, hours, ratio, shortPath } from "@/lib/format";
+import { fmtDayKey, fmtMonth, hm, hours, ratio, shortPath, tok, usd } from "@/lib/format";
+import { TokenCell, TokenPanel } from "@/components/tokens";
+import { tokensAll } from "@/lib/usage";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
 import { dayKey, dayStart, daysInRange, monthRange } from "@/lib/time";
@@ -22,6 +24,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const thisMonth = currentMonth(tz);
   const month = /^\d{4}-\d{2}$/.test(one(sp.month) ?? "") ? (one(sp.month) as string) : thisMonth;
@@ -107,6 +111,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
       <Kpis {...t} />
 
+      {tokensOn && (
+        <div className="section">
+          <TokenPanel t={t.tokens} showCost={costOn} note="input, output and cache, from the transcripts" />
+        </div>
+      )}
+
       <section className="section card card-pad">
         <div className="section-head">
           <h2>Day by day</h2>
@@ -130,6 +140,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
               <div className="sub">
                 {hm(sel.attendedMs)} attended · {hm(sel.agentMs)} of agent time · {ratio(sel.agentMs, sel.attendedMs)}× parallel ·{" "}
                 {sel.devHours.toFixed(1)} h developer-equivalent
+                {tokensOn && tokensAll(sel.tokens) > 0 && <> · {tok(tokensAll(sel.tokens))} tokens{costOn && ` (${usd(sel.tokens.costUsd)})`}</>}
               </div>
             )}
           </div>
@@ -159,6 +170,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <th className="r">Agent</th>
                   <th className="r">Parallel</th>
                   <th className="r">Dev-equiv.</th>
+                  {tokensOn && <th className="r">Tokens</th>}
+                  {costOn && <th className="r">API cost</th>}
                 </tr>
               </thead>
               <tbody>
@@ -175,6 +188,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                       {r.devHours.toFixed(2)}
                       {r.unestimated > 0 && <span className="muted tiny"> +{r.unestimated}?</span>}
                     </td>
+                    {tokensOn && (
+                      <td className="r">
+                        <TokenCell t={r.tokens} />
+                      </td>
+                    )}
+                    {costOn && <td className="r">{usd(r.tokens.costUsd)}</td>}
                   </tr>
                 ))}
               </tbody>
@@ -186,6 +205,12 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
                   <td className="r">{hours(t.agentMs)}</td>
                   <td className="r">{ratio(t.agentMs, t.attendedMs)}×</td>
                   <td className="r">{t.devHours.toFixed(2)}</td>
+                  {tokensOn && (
+                    <td className="r">
+                      <TokenCell t={t.tokens} />
+                    </td>
+                  )}
+                  {costOn && <td className="r">{usd(t.tokens.costUsd)}</td>}
                 </tr>
               </tfoot>
             </table>

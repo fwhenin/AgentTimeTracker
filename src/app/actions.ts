@@ -13,6 +13,7 @@ import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
 import { HELP_PAGES } from "@/lib/help";
 import { log } from "@/lib/log";
+import { DEFAULT_PRICES, backfillUsage, type PriceRow } from "@/lib/usage";
 import { checkAnthropicKey, deleteUserApiKey, looksLikeAnthropicKey, recordKeyCheck, resolveApiKey, saveUserApiKey } from "@/lib/api-keys";
 
 /** Signed-in user's id. Every write below is limited to rows that user owns. */
@@ -130,6 +131,71 @@ export async function saveSettingsAction(fd: FormData) {
   log.info("settings saved", { userId: uid, mode: ["server", "local", "off"].includes(mode) ? mode : undefined, idle_cutoff_minutes: cutoff, stale_after_minutes: stale, timezone: validTz });
   revalidatePath("/", "layout");
   redirect("/settings?saved=1");
+}
+
+// ---------- token prices ----------
+
+export async function savePricesAction(fd: FormData) {
+  const uid = await guard();
+  const before = await getSettings(uid);
+  const trackTokens = fd.get("trackTokens") === "on";
+  // The cost option and the price table are only on the form while tracking is on;
+  // when they're absent, leave them as they were.
+  if (!fd.has("rows")) {
+    await saveSettings(uid, { trackTokens });
+    log.info("token tracking saved", { userId: uid, on: trackTokens });
+    if (trackTokens && !before.trackTokens) startBackfill(uid);
+    revalidatePath("/", "layout");
+    redirect("/settings?saved=1#prices");
+  }
+  const rows = Number(str(fd, "rows")) || 0;
+  const num = (k: string) => {
+    const v = Number(str(fd, k));
+    return Number.isFinite(v) && v >= 0 && v < 100_000 ? v : null;
+  };
+  const table: PriceRow[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.min(rows, 200); i++) {
+    const model = str(fd, `model_${i}`).trim().toLowerCase().slice(0, 120);
+    if (!model || seen.has(model)) continue;
+    const input = num(`input_${i}`);
+    const output = num(`output_${i}`);
+    if (input == null || output == null) continue;
+    seen.add(model);
+    table.push({
+      model,
+      input,
+      output,
+      cacheWrite5m: num(`cw5_${i}`) ?? input * 1.25,
+      cacheWrite1h: num(`cw1_${i}`) ?? input * 2,
+      cacheRead: num(`cr_${i}`) ?? input * 0.1,
+    });
+  }
+  const same = JSON.stringify(table) === JSON.stringify(DEFAULT_PRICES);
+  await saveSettings(uid, { trackTokens, showCost: fd.get("showCost") === "on", tokenPrices: same || !table.length ? null : table });
+  log.info("token prices saved", { userId: uid, on: trackTokens, rows: table.length, custom: !same && table.length > 0 });
+  if (trackTokens && !before.trackTokens) startBackfill(uid);
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1#prices");
+}
+
+/** Fill in token usage from the transcripts already stored, without holding up the page. */
+function startBackfill(uid: string) {
+  void (async () => {
+    try {
+      for (let i = 0; i < 50; i++) if (!(await backfillUsage(200, uid))) break;
+    } catch (e) {
+      log.warn("token backfill failed", { userId: uid, error: e instanceof Error ? e.message : String(e) });
+    }
+  })();
+}
+
+export async function resetPricesAction() {
+  const uid = await guard();
+  await saveSettings(uid, { tokenPrices: null });
+  log.info("token prices reset", { userId: uid });
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1#prices");
 }
 
 // ---------- your Anthropic API key ----------

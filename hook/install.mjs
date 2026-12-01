@@ -210,6 +210,77 @@ export function transcriptToEvents(lines, { seen = new Set(), host = null } = {}
   return { sessionId, cwd, branch, start: entries[0].timestamp, end, events };
 }
 
+// ---------------- token usage ----------------
+// A copy of the functions in hook.mjs (the installer runs on its own); a test keeps them equal.
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+export function usageOf(o, subagent = false) {
+  if (!o || typeof o !== "object") return null;
+  if (o.type === "progress" && o.data && o.data.message && o.data.message.type === "assistant")
+    return usageOf({ ...o.data.message, timestamp: o.data.message.timestamp || o.timestamp }, true);
+  if (o.type !== "assistant") return null;
+  const msg = o.message;
+  const u = msg && msg.usage;
+  if (!u || typeof u !== "object") return null;
+  if (typeof msg.model === "string" && msg.model.startsWith("<")) return null;
+  const id = [msg.id, o.requestId, o.uuid].find((x) => typeof x === "string" && x);
+  const ts = typeof o.timestamp === "string" ? o.timestamp : null;
+  if (!id || !ts || Number.isNaN(Date.parse(ts))) return null;
+  const cc = u.cache_creation && typeof u.cache_creation === "object" ? u.cache_creation : null;
+  const cwTotal = num(u.cache_creation_input_tokens);
+  const cw1h = num(cc && cc.ephemeral_1h_input_tokens);
+  const cw5m = cc && typeof cc.ephemeral_5m_input_tokens === "number" ? num(cc.ephemeral_5m_input_tokens) : Math.max(0, cwTotal - cw1h);
+  const r = {
+    id: String(id).slice(0, 200),
+    ts,
+    model: typeof msg.model === "string" ? msg.model.slice(0, 200) : null,
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cache_write_5m: cw5m,
+    cache_write_1h: cw1h,
+    cache_read: num(u.cache_read_input_tokens),
+    subagent: subagent || o.isSidechain === true,
+  };
+  if (!r.input && !r.output && !r.cache_write_5m && !r.cache_write_1h && !r.cache_read) return null;
+  return r;
+}
+
+export function usageFromText(text, subagent = false) {
+  const by = new Map();
+  for (const line of text.split("\n")) {
+    if (!line.includes('"usage"')) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const r = usageOf(o, subagent);
+    if (!r) continue;
+    const p = by.get(r.id);
+    if (!p) {
+      by.set(r.id, r);
+      continue;
+    }
+    for (const k of ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"]) p[k] = Math.max(p[k], r[k]);
+    p.subagent = p.subagent || r.subagent;
+    p.model = p.model || r.model;
+    if (r.ts < p.ts) p.ts = r.ts;
+  }
+  return [...by.values()];
+}
+
+/** The session's transcript and its subagent transcripts (<session>/subagents/*.jsonl next to it). */
+export function usageFiles(transcript) {
+  const files = [{ file: transcript, subagent: false }];
+  const dir = path.join(path.dirname(transcript), path.basename(transcript, ".jsonl"), "subagents");
+  try {
+    for (const f of fs.readdirSync(dir)) if (f.endsWith(".jsonl")) files.push({ file: path.join(dir, f), subagent: true });
+  } catch {}
+  return files;
+}
+
 function transcriptFiles(claudeDir) {
   const root = path.join(claudeDir, "projects");
   let dirs = [];
@@ -305,6 +376,19 @@ async function importHistory(args, server, key) {
       cfg = r.config || cfg;
       counts[r.status === "created" ? "created" : "exists"]++;
       if (r.status === "created") console.log(`  + ${label}`);
+      // token counts, also for sessions the tracker already has (they may predate token tracking)
+      const usage = cfg.trackTokens !== true ? [] : usageFiles(file).flatMap(({ file: f, subagent }) => {
+        try {
+          return usageFromText(fs.readFileSync(f, "utf8"), subagent);
+        } catch {
+          return [];
+        }
+      });
+      for (let i = 0; i < usage.length; i += 5000) {
+        await post(server, key, "/api/ingest/usage", { session_id: s.sessionId, records: usage.slice(i, i + 5000) }).catch((e) =>
+          console.log(`  ! token counts for ${label} not sent (${e.message})`),
+        );
+      }
       if (r.needsTranscript && cfg.uploadTranscripts !== false) {
         const gz = zlib.gzipSync(fs.readFileSync(file));
         const up = await fetch(`${server}/api/ingest/transcript?session_id=${encodeURIComponent(s.sessionId)}`, {

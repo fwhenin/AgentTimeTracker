@@ -20,6 +20,18 @@ Raw hook events are stored, and every number is worked out from them when you lo
 
 **Parallelism** is agent time ÷ attended time. A value of 3.0× means three agent-hours for every hour you were at the desk.
 
+## Tokens and API cost
+
+Token tracking is **off by default** and is a per-user setting: each user turns it on for themselves under Settings, "Tokens and API cost". While it's off, the hook sends no counts, the server reads none from stored transcripts, and no token columns appear. Turning it on fills in past sessions from the transcripts already stored on the server.
+
+Every model reply in a Claude Code transcript carries its token usage: fresh input, output, cache writes (5-minute and 1-hour) and cache reads, plus the model. The app stores one row per reply and adds them up per session, project and day, subagents included. A reply counts on the day it was written. In a long session most of the total is cache reads, which the token panels show as a bar.
+
+- **Live:** after each turn the hook reads what was added to the transcript (and to the session's subagent transcripts) and sends just the numbers to `/api/ingest/usage`. It sends them even when transcript upload is off.
+- **Earlier sessions:** when a full transcript is uploaded, the server reads its usage too. Transcripts stored before token tracking existed are read in the background, a batch every few minutes. `install.mjs --import` also sends the counts for sessions the tracker already has.
+- Repeats are harmless: a reply is stored once per user (by its API message id) and only ever raised to the larger counts, so a resumed session that copies earlier history isn't counted twice.
+
+The **API cost** is what the same tokens would cost on the Anthropic API, from a price table in Settings (list prices per million tokens, matched by model id prefix, editable). A Claude subscription is billed differently, so it's a yardstick, not a bill. Hide it in Settings, and pick it under Measures in Reports to put it in the export.
+
 ## Screens
 
 - **Dashboard**: the month at a glance, a bar per day, and a timeline for one day. The timeline has a lane per session, plus rows for “you” and for how many agents were running at once.
@@ -108,6 +120,7 @@ What the hook sends:
 
 - **On each event:** the event name, time, folder, git remote, branch and HEAD, hostname, tool name, and the first 4,000 characters of each prompt.
 - **On `Stop` (at most every 10 minutes) and at `SessionEnd`:** the gzipped transcript and the git diff stats since the session started.
+- **On `Stop`, `SubagentStop` and `SessionEnd`:** the token counts of replies added since the last time (ids, times, models and numbers, no text). Only when you've turned token tracking on. From hook 0.3.0.
 
 If the server can't be reached, events are queued in `~/.agent-time-tracker/spool.jsonl` and sent with the next event. Errors go to `~/.agent-time-tracker/hook.log` and never to Claude Code.
 

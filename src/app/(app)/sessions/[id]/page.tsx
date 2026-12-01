@@ -7,10 +7,12 @@ import { Icon } from "@/components/icons";
 import { ActionMenu, SidePanel } from "@/components/menus";
 import { sql } from "@/lib/db";
 import type { DiffStats } from "@/lib/estimate";
-import { fmtDate, fmtDayKey, fmtTime, hm, ratio } from "@/lib/format";
+import { fmtDate, fmtDayKey, fmtTime, hm, ratio, tok, tokFull, usd } from "@/lib/format";
+import { TokenPanel } from "@/components/tokens";
+import { addUsage, emptyTokens, priceFor, tokensAll, type TokenCounts } from "@/lib/usage";
 import { lookups } from "@/lib/lookups";
 import { timelinesFor } from "@/lib/metrics";
-import { getSettings } from "@/lib/settings";
+import { getSettings, priceTable } from "@/lib/settings";
 import { one, type SP } from "@/lib/filters";
 import { dayKey, perDay, union } from "@/lib/time";
 import { keyStatus } from "@/lib/api-keys";
@@ -41,6 +43,8 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const uid = await requireUid();
   const settings = await getSettings(uid);
+  const tokensOn = settings.trackTokens;
+  const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
   const [s] = await sql<
     {
@@ -90,6 +94,18 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   >`
     select id, type, ts, tool_name, data from events where session_id = ${id} order by ts desc limit 400`;
   const tl = (await timelinesFor(uid, [s])).get(id);
+  const prices = priceTable(settings);
+  const usageRows = !tokensOn ? [] : await sql<(TokenCounts & { model: string | null; subagent: boolean; replies: number })[]>`
+    select model, subagent, count(*)::int as replies,
+      sum(input_tokens)::float8 as input, sum(output_tokens)::float8 as output,
+      sum(cache_write_5m_tokens)::float8 as "cacheWrite5m", sum(cache_write_1h_tokens)::float8 as "cacheWrite1h",
+      sum(cache_read_tokens)::float8 as "cacheRead"
+    from token_usage where session_id = ${id} and user_id = ${uid}
+    group by 1, 2 order by sum(output_tokens) desc`;
+  const tokens = emptyTokens();
+  for (const u of usageRows) addUsage(tokens, u, prices);
+  const replies = usageRows.reduce((n, u) => n + u.replies, 0);
+  const subagentTokens = usageRows.filter((u) => u.subagent).reduce((n, u) => n + tokensAll(u), 0);
   const { projects } = await lookups(uid);
   // A session can run for days: the timeline shows one day at a time, stepping through the days with activity.
   const days = [...perDay(union([...(tl?.attended ?? []), ...(tl?.active ?? [])]), tz).keys()].sort();
@@ -238,6 +254,74 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
         </div>
       </div>
 
+      {tokensOn && (
+      <div className="section">
+        <TokenPanel
+          t={tokens}
+          showCost={costOn}
+          note={
+            replies ? (
+              <>
+                {replies} model replies
+                {subagentTokens > 0 && <>, {tok(subagentTokens)} by subagents</>}
+              </>
+            ) : s.ended_at ? (
+              "the hook sends counts after each turn; sessions from before token tracking fill in from their transcript"
+            ) : (
+              "counts arrive after each turn"
+            )
+          }
+        />
+        {usageRows.length > 0 && (
+          <details className="card setup" style={{ marginTop: 12 }}>
+            <summary>
+              <span className="title">By model</span>
+              <span className="sub">
+                {[...new Set(usageRows.map((u) => u.model ?? "unknown"))].length} model
+                {[...new Set(usageRows.map((u) => u.model ?? "unknown"))].length === 1 ? "" : "s"}
+                {costOn ? ", priced with the table in Settings" : ""}
+              </span>
+            </summary>
+            <div className="table-wrap">
+              <table className="ledger">
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th className="r">Replies</th>
+                    <th className="r">Output</th>
+                    <th className="r">Fresh input</th>
+                    <th className="r">Cache writes</th>
+                    <th className="r">Cache reads</th>
+                    {costOn && <th className="r">API cost</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {usageRows.map((u) => {
+                    const p = priceFor(u.model, prices);
+                    const one = addUsage(emptyTokens(), u, prices);
+                    return (
+                      <tr key={`${u.model}|${u.subagent}`}>
+                        <td>
+                          <span className="mono small">{u.model ?? "unknown"}</span>
+                          {u.subagent && <span className="badge neutral" style={{ marginLeft: 8 }}>subagent</span>}
+                        </td>
+                        <td className="r">{u.replies}</td>
+                        <td className="r" title={tokFull(u.output)}>{tok(u.output)}</td>
+                        <td className="r" title={tokFull(u.input)}>{tok(u.input)}</td>
+                        <td className="r" title={tokFull(u.cacheWrite5m + u.cacheWrite1h)}>{tok(u.cacheWrite5m + u.cacheWrite1h)}</td>
+                        <td className="r" title={tokFull(u.cacheRead)}>{tok(u.cacheRead)}</td>
+                        {costOn && <td className="r">{p ? usd(one.costUsd) : <span className="muted" title="No price for this model in Settings">no price</span>}</td>}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </details>
+        )}
+      </div>
+      )}
+
       <div className="session-layout section">
         <aside className="session-side">
           <SidePanel title="Details">
@@ -251,7 +335,7 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
               <dt>Branch</dt>
               <dd className="mono">{s.git_branch ?? "—"}</dd>
               <dt>Model</dt>
-              <dd className="mono">{s.model ?? "—"}</dd>
+              <dd className="mono">{s.model ?? usageRows.find((u) => !u.subagent && u.model)?.model ?? "—"}</dd>
               <dt>Changes</dt>
               <dd>
                 {s.diff_stats

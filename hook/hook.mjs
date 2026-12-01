@@ -19,9 +19,10 @@ import path from "node:path";
 import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
-const VERSION = "0.2.0";
+const VERSION = "0.3.0";
 const DIR = process.env.ATT_HOME || path.join(os.homedir(), ".agent-time-tracker");
 const STATE = path.join(DIR, "state");
+const USAGE = path.join(DIR, "usage");
 const SPOOL = path.join(DIR, "spool.jsonl");
 const LOG = path.join(DIR, "hook.log");
 const SELF = fileURLToPath(import.meta.url);
@@ -124,13 +125,15 @@ function saveSessionState(id, s) {
 }
 
 function cleanupState() {
-  try {
-    const cutoff = Date.now() - 14 * 86400_000;
-    for (const f of fs.readdirSync(STATE)) {
-      const p = path.join(STATE, f);
-      if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true });
-    }
-  } catch {}
+  const cutoff = Date.now() - 14 * 86400_000;
+  for (const dir of [STATE, USAGE]) {
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        const p = path.join(dir, f);
+        if (fs.statSync(p).mtimeMs < cutoff) fs.rmSync(p, { force: true });
+      }
+    } catch {}
+  }
 }
 
 function readStdin() {
@@ -177,6 +180,117 @@ function spawnWorker(task) {
   } catch (e) {
     log("spawn worker failed", e);
   }
+}
+
+// ---------------- token usage ----------------
+// Same logic as usageOf() in src/lib/usage.ts (and hook/install.mjs); a test keeps them equal.
+
+const num = (v) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+export function usageOf(o, subagent = false) {
+  if (!o || typeof o !== "object") return null;
+  if (o.type === "progress" && o.data && o.data.message && o.data.message.type === "assistant")
+    return usageOf({ ...o.data.message, timestamp: o.data.message.timestamp || o.timestamp }, true);
+  if (o.type !== "assistant") return null;
+  const msg = o.message;
+  const u = msg && msg.usage;
+  if (!u || typeof u !== "object") return null;
+  if (typeof msg.model === "string" && msg.model.startsWith("<")) return null;
+  const id = [msg.id, o.requestId, o.uuid].find((x) => typeof x === "string" && x);
+  const ts = typeof o.timestamp === "string" ? o.timestamp : null;
+  if (!id || !ts || Number.isNaN(Date.parse(ts))) return null;
+  const cc = u.cache_creation && typeof u.cache_creation === "object" ? u.cache_creation : null;
+  const cwTotal = num(u.cache_creation_input_tokens);
+  const cw1h = num(cc && cc.ephemeral_1h_input_tokens);
+  const cw5m = cc && typeof cc.ephemeral_5m_input_tokens === "number" ? num(cc.ephemeral_5m_input_tokens) : Math.max(0, cwTotal - cw1h);
+  const r = {
+    id: String(id).slice(0, 200),
+    ts,
+    model: typeof msg.model === "string" ? msg.model.slice(0, 200) : null,
+    input: num(u.input_tokens),
+    output: num(u.output_tokens),
+    cache_write_5m: cw5m,
+    cache_write_1h: cw1h,
+    cache_read: num(u.cache_read_input_tokens),
+    subagent: subagent || o.isSidechain === true,
+  };
+  if (!r.input && !r.output && !r.cache_write_5m && !r.cache_write_1h && !r.cache_read) return null;
+  return r;
+}
+
+export function usageFromText(text, subagent = false) {
+  const by = new Map();
+  for (const line of text.split("\n")) {
+    if (!line.includes('"usage"')) continue;
+    let o;
+    try {
+      o = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const r = usageOf(o, subagent);
+    if (!r) continue;
+    const p = by.get(r.id);
+    if (!p) {
+      by.set(r.id, r);
+      continue;
+    }
+    for (const k of ["input", "output", "cache_write_5m", "cache_write_1h", "cache_read"]) p[k] = Math.max(p[k], r[k]);
+    p.subagent = p.subagent || r.subagent;
+    p.model = p.model || r.model;
+    if (r.ts < p.ts) p.ts = r.ts;
+  }
+  return [...by.values()];
+}
+
+/** The session's transcript and its subagent transcripts (<session>/subagents/*.jsonl next to it). */
+export function usageFiles(transcript) {
+  const files = [{ file: transcript, subagent: false }];
+  const dir = path.join(path.dirname(transcript), path.basename(transcript, ".jsonl"), "subagents");
+  try {
+    for (const f of fs.readdirSync(dir)) if (f.endsWith(".jsonl")) files.push({ file: path.join(dir, f), subagent: true });
+  } catch {}
+  return files;
+}
+
+/**
+ * Send the token counts written since the last call. Only whole lines are read, and the
+ * read position is saved only after the server took them, so nothing is lost or counted
+ * twice (the server keeps one row per reply either way).
+ */
+async function sendUsage(cfg, t) {
+  if (!t.transcript || !fs.existsSync(t.transcript)) return;
+  const stateFile = path.join(USAGE, `${safeName(t.session_id)}.json`);
+  const st = readJson(stateFile, {});
+  const next = {};
+  const records = [];
+  for (const { file, subagent } of usageFiles(t.transcript)) {
+    let size;
+    try {
+      size = fs.statSync(file).size;
+    } catch {
+      continue;
+    }
+    let from = st[file] || 0;
+    if (from > size) from = 0; // rewritten
+    next[file] = from;
+    if (size === from) continue;
+    const buf = Buffer.alloc(size - from);
+    const fd = fs.openSync(file, "r");
+    try {
+      fs.readSync(fd, buf, 0, buf.length, from);
+    } finally {
+      fs.closeSync(fd);
+    }
+    const end = buf.lastIndexOf(10); // up to the last complete line
+    if (end < 0) continue;
+    records.push(...usageFromText(buf.subarray(0, end + 1).toString("utf8"), subagent));
+    next[file] = from + end + 1;
+  }
+  for (let i = 0; i < records.length; i += 5000) {
+    await api(cfg, "POST", "/api/ingest/usage", { session_id: t.session_id, records: records.slice(i, i + 5000) }, { timeoutMs: 30_000 });
+  }
+  writeJson(stateFile, next);
 }
 
 // ---------------- hook mode ----------------
@@ -237,6 +351,9 @@ async function hookMain() {
 
   const now = Date.now();
   const tasks = [];
+  // token counts after every turn, when the user tracks tokens (numbers only, so they go even when transcripts don't)
+  if (c.trackTokens === true && st.transcript && (name === "Stop" || name === "StopFailure" || name === "SubagentStop" || name === "SessionEnd"))
+    tasks.push({ kind: "usage", session_id: id, transcript: st.transcript });
   const wantsUpload = c.uploadTranscripts !== false && st.transcript;
   if (wantsUpload && (name === "SessionEnd" || (name === "Stop" && now - (st.lastUpload || 0) > UPLOAD_EVERY_MS))) {
     tasks.push({ kind: "upload", session_id: id, transcript: st.transcript, cwd: st.gitRoot || cwd, headStart: st.headStart || null });
@@ -430,6 +547,14 @@ async function workerMain(arg) {
   } else task = JSON.parse(arg);
   const cfg = config();
   const uploads = task.tasks.filter((t) => t.kind === "upload");
+  const usage = [...new Map(task.tasks.filter((t) => t.kind === "usage").map((t) => [t.session_id, t])).values()];
+  for (const t of usage) {
+    try {
+      await sendUsage(cfg, t);
+    } catch (e) {
+      log("usage send failed", t.session_id, e.message);
+    }
+  }
   const estimates = [...new Set(task.tasks.filter((t) => t.kind === "estimate").map((t) => t.session_id))];
   const titles = [...new Set(task.tasks.filter((t) => t.kind === "title").map((t) => t.session_id))];
   for (const t of uploads) {
@@ -450,8 +575,11 @@ async function workerMain(arg) {
 
 // ---------------- entry ----------------
 
-const argv = process.argv.slice(2);
-const run = argv[0] === "--worker" ? workerMain(argv[1]) : hookMain();
-run
-  .catch((e) => log("error", e))
-  .finally(() => process.exit(0));
+// tests import usageOf without running the hook
+if (!process.env.ATT_HOOK_NO_MAIN) {
+  const argv = process.argv.slice(2);
+  const run = argv[0] === "--worker" ? workerMain(argv[1]) : hookMain();
+  run
+    .catch((e) => log("error", e))
+    .finally(() => process.exit(0));
+}

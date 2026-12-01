@@ -2,7 +2,7 @@
  * The hook version this server ships (hook/hook.mjs, served at /api/hook/hook.mjs).
  * A test keeps the two in step: bump both together when the hook changes.
  */
-export const LATEST_HOOK_VERSION = "0.2.0";
+export const LATEST_HOOK_VERSION = "0.3.0";
 
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)$/;
 
