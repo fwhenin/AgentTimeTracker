@@ -85,13 +85,13 @@ export type Timeline = {
   live: boolean;
 };
 
-type EvRow = { session_id: string; type: string; ts: Date; notification_type: string | null };
+type EvRow = { session_id: string; type: string; ts: Date; notification_type: string | null; tool_name: string | null };
 
 async function loadEvents(ids: string[]) {
   const byId = new Map<string, EvRow[]>();
   if (!ids.length) return byId;
   const rows = await sql<EvRow[]>`
-    select session_id, type, ts, data->>'notification_type' as notification_type
+    select session_id, type, ts, data->>'notification_type' as notification_type, tool_name
     from events where session_id = any(${ids}::uuid[]) order by ts`;
   for (const r of rows) {
     const list = byId.get(r.session_id) ?? [];
@@ -111,7 +111,7 @@ export async function timelinesFor(
   const out = new Map<string, Timeline>();
   for (const s of sessions) {
     const cutoff = (s.idle_cutoff_minutes ?? settings.idleCutoffMinutes) * MINUTE;
-    const ev = (events.get(s.id) ?? []).map((e) => ({ ts: e.ts.getTime(), type: e.type, notificationType: e.notification_type }));
+    const ev = (events.get(s.id) ?? []).map((e) => ({ ts: e.ts.getTime(), type: e.type, notificationType: e.notification_type, tool: e.tool_name }));
     const tl = computeTimeline(ev, { idleCutoffMs: cutoff, now, ended: !!s.ended_at });
     const last = ev.length ? ev[ev.length - 1].ts : 0;
     out.set(s.id, {

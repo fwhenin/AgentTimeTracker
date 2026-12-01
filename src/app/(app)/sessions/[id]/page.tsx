@@ -3,14 +3,16 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { assignSessionAction, editEstimateAction, generateTitleAction, reestimateAction, renameSessionAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
 import { DayTimeline, ProjectChip } from "@/components/charts";
+import { Icon } from "@/components/icons";
 import { ActionMenu, SidePanel } from "@/components/menus";
 import { sql } from "@/lib/db";
 import type { DiffStats } from "@/lib/estimate";
-import { fmtDate, fmtTime, hm, ratio } from "@/lib/format";
+import { fmtDate, fmtDayKey, fmtTime, hm, ratio } from "@/lib/format";
 import { lookups } from "@/lib/lookups";
 import { timelinesFor } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
-import { dayKey } from "@/lib/time";
+import { one, type SP } from "@/lib/filters";
+import { dayKey, perDay, union } from "@/lib/time";
 import { keyStatus } from "@/lib/api-keys";
 import { HelpButton } from "@/components/help";
 
@@ -33,8 +35,9 @@ type Est = {
   updated_at: Date;
 };
 
-export default async function SessionPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function SessionPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
   const { id } = await params;
+  const sp = await searchParams;
   if (!/^[0-9a-f-]{36}$/.test(id)) notFound();
   const uid = await requireUid();
   const settings = await getSettings(uid);
@@ -88,7 +91,11 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
     select id, type, ts, tool_name, data from events where session_id = ${id} order by ts desc limit 400`;
   const tl = (await timelinesFor(uid, [s])).get(id);
   const { projects } = await lookups(uid);
-  const day = dayKey(s.started_at.getTime(), tz);
+  // A session can run for days: the timeline shows one day at a time, stepping through the days with activity.
+  const days = [...perDay(union([...(tl?.attended ?? []), ...(tl?.active ?? [])]), tz).keys()].sort();
+  const askedDay = one(sp.day);
+  const day = askedDay && days.includes(askedDay) ? askedDay : (days[0] ?? dayKey(s.started_at.getTime(), tz));
+  const dayIdx = days.indexOf(day);
   const cutoff = s.idle_cutoff_minutes ?? settings.idleCutoffMinutes;
   const keys = await keyStatus(uid);
   const modeNote =
@@ -318,6 +325,33 @@ export default async function SessionPage({ params }: { params: Promise<{ id: st
               <h2>Timeline</h2>
               <span className="sub">{ratio(tl?.activeMs ?? 0, tl?.attendedMs ?? 0)}× agent time per attended hour</span>
             </div>
+            {days.length > 1 && (
+              <div className="card-pad row" style={{ justifyContent: "space-between", paddingBottom: 0 }}>
+                <span className="hint">
+                  {fmtDayKey(day, { weekday: "short", month: "short", day: "numeric" })} · day {dayIdx + 1} of {days.length} with activity
+                </span>
+                <div className="seg">
+                  {dayIdx > 0 ? (
+                    <Link href={`/sessions/${id}?day=${days[dayIdx - 1]}`} aria-label="Previous day" scroll={false}>
+                      <Icon.chevronL width={15} height={15} />
+                    </Link>
+                  ) : (
+                    <button type="button" disabled aria-label="Previous day" style={{ opacity: 0.35 }}>
+                      <Icon.chevronL width={15} height={15} />
+                    </button>
+                  )}
+                  {dayIdx < days.length - 1 ? (
+                    <Link href={`/sessions/${id}?day=${days[dayIdx + 1]}`} aria-label="Next day" scroll={false}>
+                      <Icon.chevronR width={15} height={15} />
+                    </Link>
+                  ) : (
+                    <button type="button" disabled aria-label="Next day" style={{ opacity: 0.35 }}>
+                      <Icon.chevronR width={15} height={15} />
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
             <div className="card-pad">
               <DayTimeline
                 day={day}

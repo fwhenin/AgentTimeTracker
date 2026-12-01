@@ -34,18 +34,18 @@ describe("computeTimeline", () => {
     expect(tl.attended).toEqual([[m(0), m(25)], [m(90), m(101)]]);
   });
 
-  it("keeps a long tool call inside a turn as attended", () => {
+  it("keeps a tool call shorter than the cutoff inside a turn as attended", () => {
     const tl = computeTimeline(
       [
         { ts: m(0), type: "UserPromptSubmit" },
-        { ts: m(1), type: "PreToolUse" },
-        { ts: m(40), type: "PostToolUse" },
-        { ts: m(41), type: "Stop" },
+        { ts: m(1), type: "PreToolUse", tool: "Bash" },
+        { ts: m(11), type: "PostToolUse" },
+        { ts: m(12), type: "Stop" },
       ],
       { idleCutoffMs: cutoff, ended: true },
     );
-    expect(total(tl.attended) / MINUTE).toBe(41);
-    expect(total(tl.active) / MINUTE).toBe(41);
+    expect(total(tl.attended) / MINUTE).toBe(12);
+    expect(total(tl.active) / MINUTE).toBe(12);
   });
 
   it("keeps short permission waits as agent time (they include the approved tool running)", () => {
