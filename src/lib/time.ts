@@ -8,10 +8,12 @@ export type TimelineEvent = {
   ts: number;
   type: string;
   notificationType?: string | null;
+  /** Tool name, for PreToolUse events. */
+  tool?: string | null;
 };
 
 export type SessionTimeline = {
-  /** Spans where the agent was working on a turn (prompt → stop), minus permission waits longer than the idle cutoff. */
+  /** Spans where the agent was working on a turn (prompt → stop), with silences longer than the idle cutoff removed. */
   active: Interval[];
   /** Spans where the person was plausibly at the desk: activity with idle gaps over the cutoff removed. */
   attended: Interval[];
@@ -21,13 +23,9 @@ export const DEFAULT_IDLE_CUTOFF_MINUTES = 15;
 
 const TURN_START = new Set(["UserPromptSubmit"]);
 const TURN_END = new Set(["Stop", "StopFailure"]);
-const WAIT_START = new Set(["PermissionRequest"]);
-
-function isWaitStart(e: TimelineEvent) {
-  if (WAIT_START.has(e.type)) return true;
-  return e.type === "Notification" && e.notificationType === "permission_prompt";
-}
-
+/** Tools that start a subagent, which keeps working on its own while the parent waits. */
+const SUBAGENT_TOOLS = new Set(["Task", "Agent"]);
+const SUBAGENT_DONE = new Set(["SubagentStop", "PostToolUse", "PostToolUseFailure"]);
 /** Sort, merge overlapping/adjacent intervals. */
 export function union(intervals: Interval[]): Interval[] {
   const xs = intervals.filter(([a, b]) => b > a).sort((p, q) => p[0] - q[0]);
@@ -78,10 +76,16 @@ export function total(intervals: Interval[]): number {
  *
  * - A turn runs from UserPromptSubmit to Stop. If a turn never gets a Stop (the
  *   person interrupted it), it ends at the last event seen before the next prompt.
- * - Time between a permission request and the next event is the agent waiting on
- *   the person, so it is not active time (it still counts as attended).
- * - Attended time joins consecutive events whose gap is at most the idle cutoff,
- *   plus every active span (a long tool call with no events is still attended).
+ * - A silence longer than the idle cutoff (no events at all) means nobody was
+ *   there: it is never attended, and it is not agent time either, even inside a
+ *   turn. That covers a permission prompt or question left unanswered overnight,
+ *   an interrupted turn followed by stray events hours later, and history imports,
+ *   which have no permission events. Claude Code's own tools time out well under
+ *   the cutoff, so a silence that long is the agent waiting, not working.
+ * - The one exception is a subagent (Task/Agent tool) that runs from start to
+ *   finish with nothing in between and no permission prompt: that is agent time,
+ *   but still not attended.
+ * - Attended time joins consecutive events whose gap is at most the idle cutoff.
  * - When `now` is given and the session is still live (last event within the
  *   cutoff and not ended), the open spans extend to `now`.
  */
@@ -96,56 +100,35 @@ export function computeTimeline(
   const live = !opts.ended && opts.now !== undefined && opts.now - lastTs <= cutoff && opts.now >= lastTs;
 
   const turns: Interval[] = [];
-  const waits: Interval[] = [];
   let turnStart: number | null = null;
   let prevTs: number | null = null;
-  let waitStart: number | null = null;
-
   for (const e of events) {
-    if (waitStart !== null && e.ts > waitStart) {
-      waits.push([waitStart, e.ts]);
-      waitStart = null;
-    }
     if (TURN_START.has(e.type)) {
       if (turnStart !== null && prevTs !== null) turns.push([turnStart, prevTs]);
       turnStart = e.ts;
-    } else if (TURN_END.has(e.type)) {
-      if (turnStart !== null) turns.push([turnStart, e.ts]);
+    } else if (TURN_END.has(e.type) || e.type === "SessionEnd") {
+      if (turnStart !== null) turns.push([turnStart, TURN_END.has(e.type) ? e.ts : (prevTs as number)]);
       turnStart = null;
-      waitStart = null;
-    } else if (e.type === "SessionEnd") {
-      if (turnStart !== null && prevTs !== null) turns.push([turnStart, prevTs]);
-      turnStart = null;
-      waitStart = null;
-    } else if (isWaitStart(e) && turnStart !== null) {
-      waitStart = e.ts;
     }
     prevTs = e.ts;
   }
-  if (turnStart !== null) {
-    turns.push([turnStart, live ? (opts.now as number) : lastTs]);
-  }
-  if (waitStart !== null) waits.push([waitStart, live ? (opts.now as number) : lastTs]);
-
-  // A permission wait runs from the prompt to the next event, which is usually the tool
-  // finishing, so it also holds the tool's run time once approved. Hooks can't tell the
-  // two apart. Short waits are mostly the tool working, so they stay agent time; only a
-  // wait longer than the idle cutoff (you were away) comes out.
-  const active = subtract(
-    turns,
-    waits.filter(([a, b]) => b - a > cutoff),
-  );
+  if (turnStart !== null) turns.push([turnStart, live ? (opts.now as number) : lastTs]);
 
   const joined: Interval[] = [];
+  const away: Interval[] = [];
   for (let i = 1; i < events.length; i++) {
-    const a = events[i - 1].ts;
-    const b = events[i].ts;
-    if (b - a <= cutoff) joined.push([a, b]);
+    const p = events[i - 1];
+    const e = events[i];
+    if (e.ts - p.ts <= cutoff) joined.push([p.ts, e.ts]);
+    // A subagent's own tool calls and permission prompts show up as events, so a silence
+    // straight from its start to its finish is the subagent working.
+    else if (!(p.type === "PreToolUse" && p.tool && SUBAGENT_TOOLS.has(p.tool) && SUBAGENT_DONE.has(e.type))) {
+      away.push([p.ts, e.ts]);
+    }
   }
   if (live) joined.push([lastTs, opts.now as number]);
-  const attended = union([...joined, ...turns]);
 
-  return { active, attended };
+  return { active: subtract(turns, away), attended: union(joined) };
 }
 
 // ---------- calendar helpers ----------

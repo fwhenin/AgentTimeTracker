@@ -83,8 +83,8 @@ describe.skipIf(!url)("tenancy", () => {
     [{ id: bobMachine }] = await sql`insert into machines (user_id, name) values (${bob}, 'Bob laptop') returning id`;
     aliceKey = await createKey(aliceMachine);
     // Both work on the same repository, which is the hardest case for matching.
-    await ingestEvents(aliceMachine, alice, [ev("a1", "SessionStart", 0), ev("a1", "UserPromptSubmit", 1), ev("a1", "Stop", 20)]);
-    await ingestEvents(bobMachine, bob, [ev("b1", "SessionStart", 0), ev("b1", "UserPromptSubmit", 1), ev("b1", "Stop", 50)]);
+    await ingestEvents(aliceMachine, alice, [ev("a1", "SessionStart", 0), ev("a1", "UserPromptSubmit", 1), ev("a1", "PostToolUse", 10), ev("a1", "Stop", 20)]);
+    await ingestEvents(bobMachine, bob, [ev("b1", "SessionStart", 0), ev("b1", "UserPromptSubmit", 1), ev("b1", "PostToolUse", 14), ev("b1", "PostToolUse", 28), ev("b1", "PostToolUse", 42), ev("b1", "Stop", 50)]);
   });
 
   it("keys identify the machine's owner, and sessions take that owner", async () => {
