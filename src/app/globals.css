@@ -2163,3 +2163,76 @@ a.badge {
     padding-right: 10px;
   }
 }
+
+/* ---------- related links ---------- */
+
+.link-kind {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--ink-3);
+}
+.link-kind.k-pr {
+  color: var(--sw-plum);
+}
+.link-kind.k-issue {
+  color: var(--sw-ochre);
+}
+.link-kind.k-doc {
+  color: var(--sw-slate);
+}
+.link-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.link-list li {
+  display: grid;
+  grid-template-columns: 28px minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 10px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.link-list li:last-child {
+  border-bottom: 0;
+}
+.link-list li > .link-kind {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+.link-list li.is-hidden {
+  opacity: 0.72;
+}
+.link-list .link-title {
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.link-list .sub {
+  font-size: 12.5px;
+  color: var(--ink-3);
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.link-list .hint {
+  margin-top: 2px;
+}
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+.link-chip {
+  max-width: 220px;
+  gap: 5px;
+  padding: 1px 8px 1px 6px;
+  font-size: 12px;
+}
+a.link-chip:hover {
+  border-color: var(--ink-3);
+  color: var(--ink);
+}

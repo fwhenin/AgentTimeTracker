@@ -33,6 +33,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
       "Details shows the computer, folder and project. Change the project there.",
       "Actions lets you rename it, write a new short title, redo its developer estimate, or exclude it from reports.",
       "Tokens update after each turn. Open “By model” to see each model and subagent separately.",
+      "Related links lists the pull requests, tickets and docs the session made or worked from, from any tracker. The estimate adds a note to each and hides incidental ones.",
     ],
   },
   unassigned: {
@@ -57,6 +58,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
     points: [
       "Rules match a git remote (wildcards allowed) or a folder path on one computer.",
       "Set an idle cutoff or a developer profile here if this project needs different ones than Settings.",
+      "Issue links turn ticket keys like ACME-123 or #42 into links, with a URL pattern for your tracker.",
     ],
   },
   reports: {
@@ -66,6 +68,7 @@ export const HELP: Record<HelpPage, HelpEntry> = {
       "Click a day in the chart, or a project or tag, to narrow the whole page to it. Click it again, or its × at the top, to clear it.",
       "Dates, computers, measures and the export layout live under “Dates, filters and export layout”. Save a setup you use often.",
       "CSV and PDF exports follow exactly what the page shows. The CSV has every token count in full.",
+      "Turn on “Related links” under Measures to list each session's PRs, tickets and docs, in the page and in session exports.",
       "Tokens count on the day each reply was written. Turn on “API cost (est.)” under Measures for the cost column.",
       "Attended time is merged across overlapping sessions. Agent time adds up, so agent ÷ attended above 1× means agents ran in parallel.",
     ],

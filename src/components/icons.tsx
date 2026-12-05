@@ -48,6 +48,18 @@ export const Icon = {
   machine: (p: SVGProps<SVGSVGElement>) => (
     <svg {...base} {...p}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" /></svg>
   ),
+  pr: (p: SVGProps<SVGSVGElement>) => (
+    <svg {...base} {...p}><circle cx="6" cy="6" r="2.2" /><circle cx="6" cy="18" r="2.2" /><circle cx="18" cy="18" r="2.2" /><path d="M6 8.2v7.6M18 15.8V9a3 3 0 00-3-3h-4M13 3.5L10.5 6 13 8.5" /></svg>
+  ),
+  issue: (p: SVGProps<SVGSVGElement>) => (
+    <svg {...base} {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="1.6" /></svg>
+  ),
+  doc: (p: SVGProps<SVGSVGElement>) => (
+    <svg {...base} {...p}><path d="M7 3h7l5 5v13H7z" /><path d="M14 3v5h5" /></svg>
+  ),
+  link: (p: SVGProps<SVGSVGElement>) => (
+    <svg {...base} {...p}><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1" /><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1" /></svg>
+  ),
 };
 
 export function BrandMark(props: SVGProps<SVGSVGElement>) {

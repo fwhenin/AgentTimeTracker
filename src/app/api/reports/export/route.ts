@@ -5,6 +5,7 @@ import { UNASSIGNED, parseReportParams, reportFilter, type SP } from "@/lib/filt
 import { lookups } from "@/lib/lookups";
 import { buildReport } from "@/lib/metrics";
 import { getSettings } from "@/lib/settings";
+import { loadLinks } from "@/lib/session-links";
 
 export const dynamic = "force-dynamic";
 
@@ -20,6 +21,7 @@ export async function GET(req: NextRequest) {
   const settings = await getSettings(uid);
   const p = parseReportParams(sp, settings.timezone, { tokens: settings.trackTokens, showCost: settings.showCost });
   const rep = await buildReport(reportFilter(uid, p, settings.timezone), p.group);
+  const links = p.measures.includes("links") && p.group === "session" ? await loadLinks(uid, rep.rows.map((r) => r.key)) : undefined;
   const name = p.day ? `agent-time_${p.day}` : `agent-time_${p.from}_${p.to}`;
   if (sp.format === "pdf") {
     const { projects, tags } = await lookups(uid);
@@ -31,12 +33,12 @@ export async function GET(req: NextRequest) {
       parts.push(`Projects: ${names.join(", ")}`);
     }
     if (!parts.length) parts.push(p.includeUnassigned ? "All sessions" : "All assigned sessions");
-    const pdf = await toPdf(p, rep, parts.join(" · "));
+    const pdf = await toPdf(p, rep, parts.join(" · "), links);
     return new NextResponse(new Uint8Array(pdf), {
       headers: { "content-type": "application/pdf", "content-disposition": `attachment; filename="${name}.pdf"` },
     });
   }
-  return new NextResponse(toCsv(p, rep), {
+  return new NextResponse(toCsv(p, rep, links), {
     headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}.csv"` },
   });
 }

@@ -12,7 +12,8 @@ export function one(v: string | string[] | undefined): string | undefined {
   return Array.isArray(v) ? v[0] : v;
 }
 
-export const MEASURES = ["attended", "agent", "dev", "tokens", "cost"] as const;
+/** `links` isn't a number: it adds related links to session rows (on the page and in session exports). */
+export const MEASURES = ["attended", "agent", "dev", "tokens", "cost", "links"] as const;
 export type Measure = (typeof MEASURES)[number];
 /** Shown when a link names no measures. The cost estimate is opt-in. */
 export const DEFAULT_MEASURES: Measure[] = ["attended", "agent", "dev", "tokens"];
