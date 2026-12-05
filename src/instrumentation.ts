@@ -6,6 +6,7 @@ export async function register() {
   const { errorInfo, log, minLevel, newRequestId, withLogContext } = await import("./lib/log");
   const { pruneLogs, retentionDays, startLogStore } = await import("./lib/log-store");
   const { backfillUsage } = await import("./lib/usage");
+  const { backfillLinks } = await import("./lib/session-links");
   try {
     await ensureMigrated();
     startLogStore();
@@ -20,7 +21,9 @@ export async function register() {
         const pruned = retentionDays() > 0 ? await pruneLogs() : 0;
         // transcripts stored before token tracking existed, a batch per sweep
         const usage = await backfillUsage();
-        log.debug("background sweep finished", { closed, pruned_log_lines: pruned, transcripts_read_for_usage: usage });
+        // and before related links existed
+        const links = await backfillLinks();
+        log.debug("background sweep finished", { closed, pruned_log_lines: pruned, transcripts_read_for_usage: usage, transcripts_read_for_links: links });
       } catch (e) {
         log.error("background sweep failed", { error: errorInfo(e) });
       }

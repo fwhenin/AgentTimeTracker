@@ -7,6 +7,7 @@ import { maybeQueueEstimate } from "@/lib/estimate";
 import { sessionForKey } from "@/lib/ingest";
 import { maybeQueueTitle } from "@/lib/title";
 import { parseStoredTranscript } from "@/lib/usage";
+import { refreshTranscriptLinks } from "@/lib/session-links";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +33,8 @@ export async function POST(req: Request) {
       on conflict (session_id) do update set content = excluded.content, bytes = excluded.bytes, uploaded_at = now()`;
     log.info("transcript uploaded", { transcript_bytes: buf.length });
     await parseStoredTranscript(id);
+    // before the estimate, whose prompt lists them
+    await refreshTranscriptLinks(id);
     await maybeQueueTitle(id);
     await maybeQueueEstimate(id);
     return NextResponse.json({ ok: true });

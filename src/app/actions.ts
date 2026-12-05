@@ -13,6 +13,7 @@ import { addRule, assignWithRule, rematchSessions } from "@/lib/projects";
 import { getSettings, saveSettings, type EstimateMode } from "@/lib/settings";
 import { HELP_PAGES } from "@/lib/help";
 import { log } from "@/lib/log";
+import { LINK_KINDS, classifyUrl, parsePatterns, parsePrefixes, validPattern } from "@/lib/links";
 import { DEFAULT_PRICES, backfillUsage, type PriceRow } from "@/lib/usage";
 import { checkAnthropicKey, deleteUserApiKey, looksLikeAnthropicKey, recordKeyCheck, resolveApiKey, saveUserApiKey } from "@/lib/api-keys";
 
@@ -455,5 +456,60 @@ export async function dismissIntroAction(page: string) {
 export async function resetIntrosAction() {
   const uid = await guard();
   await saveSettings(uid, { introsSeen: [] });
+  revalidatePath("/", "layout");
+}
+
+// ---------- related links ----------
+
+export async function addLinkAction(fd: FormData) {
+  const uid = await guard();
+  const id = str(fd, "sessionId");
+  if (!(await ownsSession(uid, id))) return;
+  const c = classifyUrl(str(fd, "url"));
+  if (!c) return;
+  const kind = (LINK_KINDS as string[]).includes(str(fd, "kind")) ? str(fd, "kind") : c.kind;
+  const note = str(fd, "note").slice(0, 300) || null;
+  const title = str(fd, "title").slice(0, 200) || null;
+  await sql`insert into session_links (session_id, ref, url, label, kind, how, origin, title, note)
+    values (${id}, ${c.url}, ${c.url}, ${c.label.slice(0, 200)}, ${kind}, 'added', 'manual', ${title}, ${note})
+    on conflict (session_id, ref) do update set origin = 'manual', how = 'added', kind = excluded.kind, dismissed = false, noise = false,
+      title = coalesce(excluded.title, session_links.title), note = coalesce(excluded.note, session_links.note)`;
+  revalidatePath(`/sessions/${id}`);
+}
+
+/** Hide a link (dismiss=1) or show it again (dismiss=0, which also brings back one hidden as noise). */
+export async function toggleLinkAction(fd: FormData) {
+  const uid = await guard();
+  const linkId = str(fd, "linkId");
+  if (!/^[0-9a-f-]{36}$/i.test(linkId)) return;
+  const dismiss = str(fd, "dismiss") === "1";
+  const [r] = await sql<{ session_id: string }[]>`
+    update session_links l set dismissed = ${dismiss}, noise = case when ${dismiss} then l.noise else false end
+    from sessions s where l.id = ${linkId} and s.id = l.session_id and s.user_id = ${uid} returning l.session_id`;
+  if (r) revalidatePath(`/sessions/${r.session_id}`);
+}
+
+export async function addIssuePatternAction(fd: FormData) {
+  const uid = await guard();
+  const id = str(fd, "projectId");
+  if (!(await ownsProject(uid, id))) return;
+  const url = str(fd, "url");
+  if (!validPattern(url)) redirect(`/projects/${id}?pattern=invalid#issue-links`);
+  const [p] = await sql<{ issue_patterns: unknown }[]>`select issue_patterns from projects where id = ${id} and user_id = ${uid}`;
+  const list = parsePatterns(p?.issue_patterns).filter((x) => x.url !== url);
+  list.push({ url, prefixes: parsePrefixes(str(fd, "prefixes")) });
+  await sql`update projects set issue_patterns = ${sql.json(list.slice(0, 20))} where id = ${id} and user_id = ${uid}`;
+  revalidatePath("/", "layout");
+  redirect(`/projects/${id}?saved=1#issue-links`);
+}
+
+export async function deleteIssuePatternAction(fd: FormData) {
+  const uid = await guard();
+  const id = str(fd, "projectId");
+  if (!(await ownsProject(uid, id))) return;
+  const i = Number(str(fd, "index"));
+  const [p] = await sql<{ issue_patterns: unknown }[]>`select issue_patterns from projects where id = ${id} and user_id = ${uid}`;
+  const list = parsePatterns(p?.issue_patterns).filter((_, j) => j !== i);
+  await sql`update projects set issue_patterns = ${sql.json(list)} where id = ${id} and user_id = ${uid}`;
   revalidatePath("/", "layout");
 }

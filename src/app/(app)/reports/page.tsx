@@ -14,11 +14,14 @@ import { getSettings } from "@/lib/settings";
 import { daysInRange, monthRange } from "@/lib/time";
 import { HelpButton } from "@/components/help";
 
+import { LinkChips } from "@/components/links";
+import { loadLinks, type SessionLink } from "@/lib/session-links";
+
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Reports" };
 
-const MEASURE_LABEL: Record<Measure, string> = { attended: "Attended", agent: "Agent time", dev: "Developer-equivalent", tokens: "Tokens", cost: "API cost (est.)" };
-const MEASURE_SWATCH: Record<Measure, string> = { attended: "attended", agent: "agent", dev: "dev", tokens: "tokens", cost: "tokens" };
+const MEASURE_LABEL: Record<Measure, string> = { attended: "Attended", agent: "Agent time", dev: "Developer-equivalent", tokens: "Tokens", cost: "API cost (est.)", links: "Related links" };
+const MEASURE_SWATCH: Record<Measure, string> = { attended: "attended", agent: "agent", dev: "dev", tokens: "tokens", cost: "tokens", links: "sw-slate" };
 const SORTS = ["started", "attended", "agent", "dev", "tokens"] as const;
 type Sort = (typeof SORTS)[number];
 const GROUP_LABEL = { "project-day": "project per day", day: "day", project: "project", session: "session" } as const;
@@ -161,6 +164,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
   const LIMIT = 25;
   const showAll = one(sp.all) === "1" || sessionRows.length <= LIMIT + 5;
   const shownRows = showAll ? sessionRows : sessionRows.slice(0, LIMIT);
+  const links = m.includes("links") ? await loadLinks(uid, shownRows.map((x) => x.s.id)) : new Map<string, SessionLink[]>();
   const sessionsAttendedSum = sessionRows.reduce((n, x) => n + x.r.attendedMs, 0);
   const SortTh = ({ k, children, short }: { k: Sort; children: React.ReactNode; short?: string }) => (
     <th className={k === "started" ? "col-started" : "r"} aria-sort={sort === k ? "descending" : undefined}>
@@ -338,6 +342,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                     </label>
                   ))}
                 </div>
+                <span className="hint">Related links show under each session, and in exports when the rows are sessions.</span>
               </div>
               <div className="field">
                 <span className="label">Rows in the summary and export</span>
@@ -546,6 +551,7 @@ export default async function Reports({ searchParams }: { searchParams: Promise<
                           {s.machine_name}
                         </div>
                       </Link>
+                      {m.includes("links") && <LinkChips links={links.get(s.id) ?? []} />}
                     </td>
                     <td className="col-project">
                       <ProjectChip name={s.project_name} color={s.project_color} href={projectHref(s.project_id)} />

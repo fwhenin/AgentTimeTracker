@@ -589,6 +589,84 @@ describe.skipIf(!url)("tenancy", () => {
     const [again] = await querySessions({ userId: alice, ...ALL }).then((r) => r.filter((x) => x.session_key === "a1"));
     expect(again.tok_out).toBe(390);
   });
+
+  it("related links: found on upload, picked by the estimate, per owner, and in session exports", async () => {
+    const zlib = await import("node:zlib");
+    const { refreshTranscriptLinks, loadLinks, backfillLinks } = await import("@/lib/session-links");
+    const { parseReportParams, reportFilter } = await import("@/lib/filters");
+    const { buildEstimatePrompt, parseLocalEstimate, saveEstimate } = await import("@/lib/estimate");
+    const { toCsv } = await import("@/lib/export");
+    await ingestEvents(aliceMachine, alice, [ev("l1", "SessionStart", 300), ev("l1", "UserPromptSubmit", 301), ev("l1", "Stop", 320)]);
+    const [s] = await sql<{ id: string; project_id: string | null }[]>`select id, project_id from sessions where session_key = 'l1'`;
+    const lines = [
+      JSON.stringify({ type: "user", message: { role: "user", content: "Do ACME-7 and #5, spec: https://acme.atlassian.net/wiki/spaces/ENG/pages/9/Spec" } }),
+      JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "w", name: "WebFetch", input: { url: "https://developer.mozilla.org/x" } }] } }),
+      JSON.stringify({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "p", name: "Bash", input: { command: "gh pr create --title x" } }] } }),
+      JSON.stringify({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "p", content: "https://github.com/acme-co/app/pull/3" }] } }),
+    ].join("\n");
+    await sql`insert into transcripts (session_id, content, bytes) values (${s.id}, ${zlib.gzipSync(lines)}, ${lines.length})`;
+    expect(await refreshTranscriptLinks(s.id)).toBe(5);
+    expect(await backfillLinks()).toBeGreaterThanOrEqual(0); // other tests' transcripts
+    expect(await backfillLinks()).toBe(0);
+    const visible = async (uid = alice) => ((await loadLinks(uid, [s.id])).get(s.id) ?? []).map((l) => [l.label, l.url]);
+    // the reference page is noise; #5 links to the repository's issues; ACME-7 has no pattern yet
+    expect(await visible()).toEqual([
+      ["acme-co/app#3", "https://github.com/acme-co/app/pull/3"],
+      ["ACME-7", null],
+      ["#5", "https://github.com/acme-co/app/issues/5"],
+      ["Spec", "https://acme.atlassian.net/wiki/spaces/ENG/pages/9/Spec"],
+    ]);
+    expect(await visible(bob)).toEqual([]);
+
+    // a pattern on the project makes the key a link; Bob can't add one to Alice's project
+    expect(s.project_id).not.toBeNull();
+    await as(bob, () => actions.addIssuePatternAction(fd({ projectId: s.project_id as string, url: "https://evil.dev/{key}" })));
+    await as(alice, () => actions.addIssuePatternAction(fd({ projectId: s.project_id as string, url: "https://acme.atlassian.net/browse/{key}", prefixes: "acme" })));
+    expect((await visible()).find((l) => l[0] === "ACME-7")?.[1]).toBe("https://acme.atlassian.net/browse/ACME-7");
+
+    // the estimate's prompt lists the candidates; its answer picks and describes them
+    const prompt = (await buildEstimatePrompt(s.id))!.user;
+    expect(prompt).toContain("- https://github.com/acme-co/app/pull/3 | guess: pr | created");
+    expect(prompt).toContain("- ACME-7 | guess: issue | pasted");
+    const est = parseLocalEstimate({
+      hours: 1, low_hours: 1, high_hours: 2, confidence: "medium", summary: "x", tasks: [], rationale: "x",
+      links: [
+        { ref: "ACME-7", type: "issue", title: "Login fails", note: "the ticket this work was for" },
+        { ref: "https://github.com/acme-co/app/pull/3/", type: "pr", title: "Fix login", note: "opened this PR" },
+        { ref: "https://made-up.dev/x", type: "doc", title: "", note: "invented" },
+      ],
+    });
+    await saveEstimate(s.id, est, "local", "claude-code");
+    const picked = (await loadLinks(alice, [s.id])).get(s.id) ?? [];
+    expect(picked.map((l) => [l.label, l.title, l.note])).toEqual([
+      ["ACME-7", "Login fails", "the ticket this work was for"],
+      ["acme-co/app#3", "Fix login", "opened this PR"],
+    ]);
+    // a re-upload keeps those judgements
+    await refreshTranscriptLinks(s.id);
+    expect(((await loadLinks(alice, [s.id])).get(s.id) ?? []).length).toBe(2);
+    // an older estimate without links still parses
+    expect(parseLocalEstimate({ hours: 1, low_hours: 1, high_hours: 2, confidence: "low", summary: "", tasks: [], rationale: "" }).links).toEqual([]);
+
+    // remove, restore and add by hand; Bob can't touch them
+    const pr = picked[1];
+    await as(bob, () => actions.toggleLinkAction(fd({ linkId: pr.id, dismiss: "1" })));
+    expect(((await loadLinks(alice, [s.id])).get(s.id) ?? []).length).toBe(2);
+    await as(alice, () => actions.toggleLinkAction(fd({ linkId: pr.id, dismiss: "1" })));
+    expect(((await loadLinks(alice, [s.id])).get(s.id) ?? []).map((l) => l.label)).toEqual(["ACME-7"]);
+    await as(alice, () => actions.toggleLinkAction(fd({ linkId: pr.id, dismiss: "0" })));
+    await as(bob, () => actions.addLinkAction(fd({ sessionId: s.id, url: "https://evil.dev/x" })));
+    await as(alice, () => actions.addLinkAction(fd({ sessionId: s.id, url: "https://acme.atlassian.net/wiki/spaces/ENG/pages/10/Runbook", note: "deploy steps" })));
+    const after = (await loadLinks(alice, [s.id])).get(s.id) ?? [];
+    expect(after.map((l) => l.label)).toEqual(["Runbook", "ACME-7", "acme-co/app#3"]);
+
+    // the session export carries them when asked for
+    const p = parseReportParams({ from: "2026-11-01", to: "2026-11-30", group: "session", measures: "attended,links" }, "UTC");
+    const rep = await buildReport(reportFilter(alice, p, "UTC"), "session");
+    const csv = toCsv(p, rep, await loadLinks(alice, rep.rows.map((r) => r.key)));
+    expect(csv.split("\r\n")[0]).toBe("Started,Project,Session,Attended h,Related links");
+    expect(csv).toContain("ACME-7: Login fails (the ticket this work was for) https://acme.atlassian.net/browse/ACME-7");
+  });
 });
 
 describe.skipIf(!url)("upgrading a single-tenant database", () => {

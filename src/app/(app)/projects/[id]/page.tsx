@@ -1,7 +1,9 @@
 import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { addRuleAction, archiveProjectAction, deleteProjectAction, deleteRuleAction, updateProjectAction } from "@/app/actions";
+import { addRuleAction, archiveProjectAction, deleteIssuePatternAction, deleteProjectAction, deleteRuleAction, updateProjectAction } from "@/app/actions";
+import { IssuePatternForm } from "@/components/issue-patterns";
+import { parsePatterns } from "@/lib/links";
 import { Kpis } from "@/components/charts";
 import { SwatchPicker, TagPicker } from "@/components/pickers";
 import { sql } from "@/lib/db";
@@ -26,14 +28,15 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
   const tokensOn = settings.trackTokens;
   const costOn = tokensOn && settings.showCost;
   const tz = settings.timezone;
-  const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; estimate_guidance: string | null; archived_at: Date | null }[]>`
-    select id, name, color, idle_cutoff_minutes, notes, estimate_guidance, archived_at from projects where id = ${id} and user_id = ${uid}`;
+  const [p] = await sql<{ id: string; name: string; color: string; idle_cutoff_minutes: number | null; notes: string | null; estimate_guidance: string | null; archived_at: Date | null; issue_patterns: unknown }[]>`
+    select id, name, color, idle_cutoff_minutes, notes, estimate_guidance, archived_at, issue_patterns from projects where id = ${id} and user_id = ${uid}`;
   if (!p) notFound();
   const { tags, machines, projects } = await lookups(uid);
   const me = projects.find((x) => x.id === id);
   const rules = await sql<{ id: string; kind: string; pattern: string; machine_id: string | null; machine_name: string | null }[]>`
     select r.id, r.kind, r.pattern, r.machine_id, m.name as machine_name from project_rules r
     left join machines m on m.id = r.machine_id where r.project_id = ${id} order by r.kind desc, r.pattern`;
+  const patterns = parsePatterns(p.issue_patterns);
   const { from, to } = monthRange(currentMonth(tz));
   const rep = await buildReport({ userId: uid,  from: dayStart(from, tz), to: dayStart(to, tz) + 86400_000, projectIds: [id] }, "session");
 
@@ -175,6 +178,51 @@ export default async function ProjectPage({ params, searchParams }: { params: Pr
           </form>
         </section>
       </div>
+
+      <section className="section card" id="issue-links">
+        <div className="card-head">
+          <h2>Issue links</h2>
+          <span className="sub">Turn ticket keys into links</span>
+        </div>
+        <div className="card-pad stack">
+          <p className="hint" style={{ margin: 0 }}>
+            Sessions often name a ticket without its URL: <code>ACME-123</code> in a prompt, a commit or the branch name, or <code>#42</code> in a
+            commit. These patterns make those into links under Related links. Full URLs from any tracker are picked up without a pattern, and{" "}
+            <code>#42</code> already links to the repository’s issues on GitHub, GitLab, Codeberg and Bitbucket.
+          </p>
+          {sp.pattern === "invalid" && (
+            <div className="callout red small">That pattern needs to be a web address with {"{key}"} or {"{num}"} in it.</div>
+          )}
+          {patterns.length > 0 ? (
+            <ul className="tasks">
+              {patterns.map((x, i) => (
+                <li key={x.url}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="mono truncate">{x.url}</div>
+                    <div className="sub">
+                      {/\{key\}|\{prefix\}/.test(x.url)
+                        ? x.prefixes.length
+                          ? `Keys starting ${x.prefixes.join(", ")}`
+                          : "Any key like ABC-123"
+                        : "Numbers like #42"}
+                    </div>
+                  </div>
+                  <form action={deleteIssuePatternAction}>
+                    <input type="hidden" name="projectId" value={id} />
+                    <input type="hidden" name="index" value={i} />
+                    <button className="btn ghost sm danger" type="submit">
+                      Remove
+                    </button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <div className="callout small">No patterns yet, so bare keys like ACME-123 are listed without a link.</div>
+          )}
+          <IssuePatternForm projectId={id} />
+        </div>
+      </section>
 
       <section className="section card">
         <div className="card-head">

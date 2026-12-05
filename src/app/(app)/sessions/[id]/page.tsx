@@ -1,7 +1,7 @@
 import { requireUid } from "@/lib/auth";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { assignSessionAction, editEstimateAction, generateTitleAction, reestimateAction, renameSessionAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
+import { addLinkAction, assignSessionAction, editEstimateAction, generateTitleAction, reestimateAction, renameSessionAction, revertEstimateAction, toggleExcludeAction } from "@/app/actions";
 import { DayTimeline, ProjectChip } from "@/components/charts";
 import { Icon } from "@/components/icons";
 import { ActionMenu, SidePanel } from "@/components/menus";
@@ -17,6 +17,8 @@ import { one, type SP } from "@/lib/filters";
 import { dayKey, perDay, union } from "@/lib/time";
 import { keyStatus } from "@/lib/api-keys";
 import { HelpButton } from "@/components/help";
+import { LinkRows } from "@/components/links";
+import { loadLinks } from "@/lib/session-links";
 
 export const dynamic = "force-dynamic";
 
@@ -107,6 +109,10 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
   const replies = usageRows.reduce((n, u) => n + u.replies, 0);
   const subagentTokens = usageRows.filter((u) => u.subagent).reduce((n, u) => n + tokensAll(u), 0);
   const { projects } = await lookups(uid);
+  const allLinks = (await loadLinks(uid, [id], { hidden: true })).get(id) ?? [];
+  const links = allLinks.filter((l) => !l.noise && !l.dismissed);
+  const hiddenLinks = allLinks.filter((l) => l.noise || l.dismissed);
+  const summarized = allLinks.some((l) => l.summarized);
   // A session can run for days: the timeline shows one day at a time, stepping through the days with activity.
   const days = [...perDay(union([...(tl?.attended ?? []), ...(tl?.active ?? [])]), tz).keys()].sort();
   const askedDay = one(sp.day);
@@ -509,6 +515,75 @@ export default async function SessionPage({ params, searchParams }: { params: Pr
                   </div>
                 </details>
               )}
+            </div>
+          </section>
+
+          <section className="card" id="links">
+            <div className="card-head">
+              <h2>Related links</h2>
+              <span className="sub">
+                {links.length
+                  ? summarized
+                    ? "Picked and described with the estimate"
+                    : "Found in the transcript"
+                  : ""}
+              </span>
+            </div>
+            <div className="card-pad stack">
+              {links.length > 0 ? (
+                <LinkRows links={links} />
+              ) : (
+                <p className="muted small" style={{ margin: 0 }}>
+                  {s.transcript_bytes
+                    ? "No pull requests, tickets or docs turned up in this session."
+                    : "Links are found in the transcript once it’s uploaded, at the end of the session."}
+                </p>
+              )}
+              {links.length > 0 && !summarized && settings.estimateMode !== "off" && s.transcript_bytes && (
+                <p className="hint" style={{ margin: 0 }}>
+                  The estimate adds a note to each link and drops the incidental ones.
+                </p>
+              )}
+              {hiddenLinks.length > 0 && (
+                <details className="disclose">
+                  <summary>
+                    {hiddenLinks.length} hidden link{hiddenLinks.length === 1 ? "" : "s"}
+                  </summary>
+                  <p className="hint" style={{ margin: "8px 0 0" }}>
+                    Pages looked up along the way, links seen only in tool output, and links you removed.
+                  </p>
+                  <LinkRows links={hiddenLinks} hidden />
+                </details>
+              )}
+              <details className="disclose">
+                <summary>Add a link</summary>
+                <form action={addLinkAction} className="form-grid" style={{ marginTop: 10 }}>
+                  <input type="hidden" name="sessionId" value={id} />
+                  <label className="field" style={{ gridColumn: "span 2" }}>
+                    <span>URL</span>
+                    <input type="url" name="url" required placeholder="https://acme.atlassian.net/browse/ACME-123" />
+                  </label>
+                  <label className="field">
+                    <span>Type</span>
+                    <select name="kind" defaultValue="">
+                      <option value="">Guess from the URL</option>
+                      <option value="pr">Pull request</option>
+                      <option value="issue">Issue or ticket</option>
+                      <option value="doc">Doc</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                  <label className="field" style={{ gridColumn: "span 2" }}>
+                    <span>Note (optional)</span>
+                    <input type="text" name="note" maxLength={300} placeholder="How it relates to the work" />
+                  </label>
+                  <div>
+                    <button className="btn" type="submit">
+                      Add link
+                    </button>
+                  </div>
+                </form>
+              </details>
             </div>
           </section>
 

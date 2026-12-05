@@ -8,6 +8,15 @@ import { errorInfo, log, withLogContext } from "./log";
 import { sessionLogContext } from "./log-store";
 import { HOUR } from "./time";
 import { loadSessionTimelines } from "./metrics";
+import { LINKS_INSTRUCTIONS, LINK_KINDS, extractLinks, linksForPrompt } from "./links";
+import { saveSummaryLinks } from "./session-links";
+
+const LinkSchema = z.object({
+  ref: z.string().describe("The link's ref exactly as listed among the candidates"),
+  type: z.enum(["pr", "issue", "doc", "other"]).describe("pr, issue, doc or other"),
+  title: z.string().describe("Short title from the log, or empty"),
+  note: z.string().describe("One line on how the link relates to the work"),
+});
 
 export const EstimateSchema = z.object({
   hours: z.number().describe("Best estimate of developer hours for the work done in this session"),
@@ -19,13 +28,14 @@ export const EstimateSchema = z.object({
     .array(z.object({ task: z.string(), hours: z.number(), notes: z.string() }))
     .describe("Breakdown of the work into tasks a developer would do, with hours each"),
   rationale: z.string().describe("Why this estimate: what drives it up or down"),
+  links: z.array(LinkSchema).describe("Related links picked from the candidates, most important first"),
 });
 export type Estimate = z.infer<typeof EstimateSchema>;
 
 export const ESTIMATE_JSON_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["hours", "low_hours", "high_hours", "confidence", "summary", "tasks", "rationale"],
+  required: ["hours", "low_hours", "high_hours", "confidence", "summary", "tasks", "rationale", "links"],
   properties: {
     hours: { type: "number" },
     low_hours: { type: "number" },
@@ -42,8 +52,25 @@ export const ESTIMATE_JSON_SCHEMA = {
       },
     },
     rationale: { type: "string" },
+    links: {
+      type: "array",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["ref", "type", "title", "note"],
+        properties: {
+          ref: { type: "string" },
+          type: { type: "string", enum: LINK_KINDS },
+          title: { type: "string" },
+          note: { type: "string" },
+        },
+      },
+    },
   },
 };
+
+/** Estimates from older prompts (or a model that skipped the field) have no links. */
+const LocalEstimateSchema = EstimateSchema.extend({ links: z.array(LinkSchema).optional().default([]) });
 
 export const DEFAULT_GUIDANCE =
   "Estimate for an experienced professional developer who knows the language and framework and is already deeply familiar with this codebase. " +
@@ -173,6 +200,7 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
   if (!s || !s.content) return null;
   const jsonl = zlib.gunzipSync(s.content).toString("utf8");
   const log = condenseTranscript(jsonl);
+  const candidates = linksForPrompt(extractLinks(jsonl, { branch: s.git_branch, remote: s.git_remote_norm }));
   const [tl] = await loadSessionTimelines(s.user_id, [sessionId]);
   const activeH = tl ? (tl.activeMs / HOUR).toFixed(2) : "?";
   const attendedH = tl ? (tl.attendedMs / HOUR).toFixed(2) : "?";
@@ -201,7 +229,13 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
     log,
     "</session_log>",
     "",
-    "Return the estimate as JSON with: hours, low_hours, high_hours, confidence (low|medium|high), summary, tasks (task, hours, notes), rationale.",
+    "Candidate links found in the session (ref | type guess | how it appeared | where it appeared):",
+    "<candidate_links>",
+    candidates || "(none)",
+    "</candidate_links>",
+    LINKS_INSTRUCTIONS,
+    "",
+    "Return the estimate as JSON with: hours, low_hours, high_hours, confidence (low|medium|high), summary, tasks (task, hours, notes), rationale, links (ref, type, title, note).",
   ].join("\n");
   return { system, user };
 }
@@ -209,6 +243,8 @@ export async function buildEstimatePrompt(sessionId: string): Promise<{ system: 
 // ---------- persistence ----------
 
 export async function saveEstimate(sessionId: string, est: Estimate, source: "server" | "local", model: string | null) {
+  // the links are saved whether or not the user has edited the hours
+  if (est.links) await saveSummaryLinks(sessionId, est.links);
   await sql`insert into estimates (session_id, status, source, hours, low_hours, high_hours, confidence, summary, tasks, rationale, model, error, updated_at)
     values (${sessionId}, 'done', ${source}, ${est.hours}, ${est.low_hours}, ${est.high_hours}, ${est.confidence}, ${est.summary},
       ${sql.json(est.tasks)}, ${est.rationale}, ${model}, null, now())
@@ -292,7 +328,7 @@ export function parseLocalEstimate(raw: unknown): Estimate {
     if (!m) throw new Error("no JSON object in output");
     v = JSON.parse(m[0]);
   }
-  return EstimateSchema.parse(v);
+  return LocalEstimateSchema.parse(v);
 }
 
 /**

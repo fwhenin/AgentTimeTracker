@@ -4,6 +4,7 @@ import { fmtDate, fmtDayKey, fmtTime, ratio, tok, usd } from "./format";
 import { cacheWrite, tokensAll } from "./usage";
 import type { Group, Report, SessionRow } from "./metrics";
 import { HOUR } from "./time";
+import { linkText, type SessionLink } from "./session-links";
 
 /**
  * A report column. `wrap` columns share the space left over after the others are
@@ -11,7 +12,7 @@ import { HOUR } from "./time";
  */
 type Col = { title: string; get: (r: Group) => string; align?: "left" | "right"; wrap?: number; maxW?: number };
 
-function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string, target: "csv" | "pdf"): Col[] {
+function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string, target: "csv" | "pdf", links?: Map<string, SessionLink[]>): Col[] {
   const cols: Col[] = [];
   const project = (r: Group) => (r.projectId ? (r.projectName ?? "") : "Unassigned");
   if (p.group === "day" || p.group === "project-day") cols.push({ title: "Day", get: (r) => r.day ?? "" });
@@ -50,6 +51,16 @@ function columns(p: ReportParams, sessions: Map<string, SessionRow>, tz: string,
   }
   if (m.includes("cost"))
     cols.push({ title: target === "csv" ? "API cost USD (est.)" : "API cost", get: (r) => (target === "csv" ? r.tokens.costUsd.toFixed(2) : usd(r.tokens.costUsd)), align: "right" });
+  // links belong to sessions, so only session rows carry them
+  if (m.includes("links") && p.group === "session" && links)
+    cols.push({
+      title: "Related links",
+      get: (r) =>
+        (links.get(r.key) ?? [])
+          .map((l) => (target === "csv" ? linkText(l) : l.title ? `${l.label}: ${l.title}` : l.label))
+          .join(target === "csv" ? "\n" : ", "),
+      wrap: 3,
+    });
   // one row per session, so a count column would be all 1s
   if (p.group !== "session") cols.push({ title: "Sessions", get: (r) => String(r.sessions), align: "right" });
   return cols;
@@ -59,8 +70,8 @@ function csvCell(v: string) {
   return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
 }
 
-export function toCsv(p: ReportParams, rep: Report & { sessions: SessionRow[] }) {
-  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "csv");
+export function toCsv(p: ReportParams, rep: Report & { sessions: SessionRow[] }, links?: Map<string, SessionLink[]>) {
+  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "csv", links);
   const lines = [cols.map((c) => csvCell(c.title)).join(",")];
   for (const r of rep.rows) lines.push(cols.map((c) => csvCell(c.get(r))).join(","));
   const tot = { ...rep.totals, key: "total", projectId: "x", projectName: "", day: "" } as Group;
@@ -75,7 +86,7 @@ export const PARALLEL_NOTE =
 export const TOKENS_NOTE =
   "Tokens: what the model read (fresh input, cache writes and cache reads) and wrote, summed over every reply, subagents included, on the day each reply was written. API cost: what those tokens would cost at the API prices set in the app; a Claude subscription is billed differently.";
 
-export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] }, subtitle: string): Promise<Buffer> {
+export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] }, subtitle: string, links?: Map<string, SessionLink[]>): Promise<Buffer> {
   // the session list has a long free-text column, so it gets the wide page
   const layout = p.group === "session" ? "landscape" : "portrait";
   const doc = new PDFDocument({ size: "LETTER", layout, margin: 48, info: { Title: "Agent time report" } });
@@ -124,7 +135,7 @@ export function toPdf(p: ReportParams, rep: Report & { sessions: SessionRow[] },
   doc.moveDown(0.8);
 
   // ---- table: size columns to their content ----
-  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "pdf");
+  const cols = columns(p, new Map(rep.sessions.map((s) => [s.id, s])), rep.timezone, "pdf", links);
   const PAD = 5; // inner padding on each side of a cell
   const HEAD = { font: "Helvetica-Bold", size: 7.5, spacing: 0.4 };
   const BODY = { font: "Helvetica", size: 9 };
